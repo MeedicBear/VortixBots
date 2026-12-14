@@ -1,0 +1,9 @@
+E:\UnturnedPlugins\VortixBots\bin\Debug\net48\VortixBots.dll
+E:\UnturnedPlugins\VortixBots\bin\Debug\net48\VortixBots.pdb
+E:\UnturnedPlugins\VortixBots\obj\Debug\net48\VortixBots.csproj.AssemblyReference.cache
+E:\UnturnedPlugins\VortixBots\obj\Debug\net48\VortixBots.GeneratedMSBuildEditorConfig.editorconfig
+E:\UnturnedPlugins\VortixBots\obj\Debug\net48\VortixBots.AssemblyInfoInputs.cache
+E:\UnturnedPlugins\VortixBots\obj\Debug\net48\VortixBots.AssemblyInfo.cs
+E:\UnturnedPlugins\VortixBots\obj\Debug\net48\VortixBots.csproj.CoreCompileInputs.cache
+E:\UnturnedPlugins\VortixBots\obj\Debug\net48\VortixBots.dll
+E:\UnturnedPlugins\VortixBots\obj\Debug\net48\VortixBots.pdb

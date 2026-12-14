@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>VortixStudios.VortixBots</RootNamespace>
+    <AssemblyName>VortixBots.OpenMod</AssemblyName>
+    <Version>1.0.0</Version>
+    <DefineConstants>$(DefineConstants);OPENMOD</DefineConstants>
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Lib.Harmony" Version="2.2.2" ExcludeAssets="runtime" />
+    <PackageReference Include="OpenMod.Unturned" Version="3.8.10" />
+    <PackageReference Include="OpenMod.Unturned.Redist" Version="3.23.12.3" ExcludeAssets="all" />
+    <PackageReference Include="OpenMod.UnityEngine.Redist" Version="2021.3.29.1" ExcludeAssets="all" />
+    <PackageReference Include="RestoreMonarchy.UnturnedRedist" Version="3.*" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\AI\**\*.cs" LinkBase="Shared\AI" />
+    <Compile Include="..\API\**\*.cs" LinkBase="Shared\API" />
+    <Compile Include="..\Models\**\*.cs" LinkBase="Shared\Models" />
+    <Compile Include="..\Network\**\*.cs" LinkBase="Shared\Network" />
+    <Compile Include="..\Services\**\*.cs" LinkBase="Shared\Services" />
+    <Compile Include="..\Patches\BotHarmonyPatches.cs" LinkBase="Shared\Patches" />
+    <Compile Include="..\Helpers\BotLogger.cs" LinkBase="Shared\Helpers" />
+    <Compile Include="..\Helpers\ChatHelper.cs" LinkBase="Shared\Helpers" />
+    <Compile Include="..\Helpers\PlatformAdapter.cs" LinkBase="Shared\Helpers" />
+    <Compile Include="..\Helpers\ReflectionHelper.cs" LinkBase="Shared\Helpers" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="config.yaml" />
+  </ItemGroup>
+
+</Project>

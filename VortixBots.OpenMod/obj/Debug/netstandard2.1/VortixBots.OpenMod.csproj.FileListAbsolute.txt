@@ -1,0 +1,10 @@
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Debug\netstandard2.1\VortixBots.OpenMod.csproj.AssemblyReference.cache
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Debug\netstandard2.1\VortixBots.OpenMod.GeneratedMSBuildEditorConfig.editorconfig
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Debug\netstandard2.1\VortixBots.OpenMod.AssemblyInfoInputs.cache
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Debug\netstandard2.1\VortixBots.OpenMod.AssemblyInfo.cs
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Debug\netstandard2.1\VortixBots.OpenMod.csproj.CoreCompileInputs.cache
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\bin\Debug\netstandard2.1\VortixBots.OpenMod.deps.json
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\bin\Debug\netstandard2.1\VortixBots.OpenMod.dll
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\bin\Debug\netstandard2.1\VortixBots.OpenMod.pdb
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Debug\netstandard2.1\VortixBots.OpenMod.dll
+E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Debug\netstandard2.1\VortixBots.OpenMod.pdb

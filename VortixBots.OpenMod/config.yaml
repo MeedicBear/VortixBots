@@ -1,0 +1,5 @@
+# VortixBots (OpenMod Edition)
+# All bot profiles, patrol paths, spawn zones, missions, and settings are stored in JSON files
+# inside this plugin's working directory (Settings.json, Profiles.json, SpawnZones.json, PatrolPaths.json, Missions.json).
+# See CONFIG_GUIDE.txt in this folder for full documentation.
+Enabled: true

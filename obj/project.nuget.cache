@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "dgSpecHash": "ezqyNO2USZU=",
+  "success": true,
+  "projectFilePath": "e:\\UnturnedPlugins\\VortixBots\\VortixBots.csproj",
+  "expectedPackageFiles": [
+    "C:\\Users\\heath\\.nuget\\packages\\lib.harmony\\2.2.2\\lib.harmony.2.2.2.nupkg.sha512",
+    "C:\\Users\\heath\\.nuget\\packages\\restoremonarchy.rocketredist\\3.26.3.16\\restoremonarchy.rocketredist.3.26.3.16.nupkg.sha512",
+    "C:\\Users\\heath\\.nuget\\packages\\restoremonarchy.unturnedredist\\3.26.3.16\\restoremonarchy.unturnedredist.3.26.3.16.nupkg.sha512"
+  ],
+  "logs": []
+}

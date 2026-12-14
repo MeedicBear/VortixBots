@@ -1,0 +1,8 @@
+is_global = true
+build_property.RootNamespace = VortixStudios.VortixBots
+build_property.ProjectDir = e:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\
+build_property.EnableComHosting = 
+build_property.EnableGeneratedComInterfaceComImportInterop = 
+build_property.CsWinRTUseWindowsUIXamlProjections = false
+build_property.EffectiveAnalysisLevelStyle = 
+build_property.EnableCodeStyleSeverity = 

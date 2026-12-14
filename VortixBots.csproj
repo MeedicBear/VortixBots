@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>VortixStudios.VortixBots</RootNamespace>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Lib.Harmony" Version="2.2.2" PrivateAssets="all" />
+    <PackageReference Include="RestoreMonarchy.RocketRedist" Version="3.*" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="VortixBots.OpenMod\**" />
+    <EmbeddedResource Remove="VortixBots.OpenMod\**" />
+    <None Remove="VortixBots.OpenMod\**" />
+  </ItemGroup>
+
+  <Target Name="EmbedRuntimeDependencies" AfterTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <_RuntimeDllsToEmbed Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />
+      <EmbeddedResource Include="@(_RuntimeDllsToEmbed)">
+        <LogicalName>VortixBots.Embedded.%(Filename)%(Extension)</LogicalName>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
+
+</Project>

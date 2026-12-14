@@ -1,0 +1,37 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "E:\\UnturnedPlugins\\VortixBots\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{29D88F26-3499-4045-BF38-123501E6DB48}|VortixBots.csproj|e:\\unturnedplugins\\vortixbots\\readme.md||{EFC0BB08-EA7D-40C6-A696-C870411A895B}",
+      "RelativeMoniker": "D:0:0:{29D88F26-3499-4045-BF38-123501E6DB48}|VortixBots.csproj|solutionrelative:readme.md||{EFC0BB08-EA7D-40C6-A696-C870411A895B}"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 0,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "README.md",
+              "DocumentMoniker": "E:\\UnturnedPlugins\\VortixBots\\README.md",
+              "RelativeDocumentMoniker": "README.md",
+              "ToolTip": "E:\\UnturnedPlugins\\VortixBots\\README.md",
+              "RelativeToolTip": "README.md",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001818|",
+              "WhenOpened": "2026-10-31T11:45:10.003Z",
+              "EditorCaption": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

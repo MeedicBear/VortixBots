@@ -1,0 +1,200 @@
+{
+  "version": 4,
+  "targets": {
+    "net48": {
+      "Lib.Harmony/2.2.2": {
+        "type": "package",
+        "compile": {
+          "lib/net48/0Harmony.dll": {
+            "related": ".xml"
+          }
+        },
+        "runtime": {
+          "lib/net48/0Harmony.dll": {
+            "related": ".xml"
+          }
+        }
+      },
+      "RestoreMonarchy.RocketRedist/3.26.3.16": {
+        "type": "package",
+        "dependencies": {
+          "RestoreMonarchy.UnturnedRedist": "3.26.3.16"
+        },
+        "compile": {
+          "lib/net48/Rocket.API.dll": {},
+          "lib/net48/Rocket.Core.dll": {},
+          "lib/net48/Rocket.Unturned.dll": {}
+        },
+        "runtime": {
+          "lib/net48/_._": {}
+        }
+      },
+      "RestoreMonarchy.UnturnedRedist/3.26.3.16": {
+        "type": "package",
+        "compile": {
+          "lib/net48/Assembly-CSharp.dll": {
+            "related": ".xml"
+          },
+          "lib/net48/Newtonsoft.Json.dll": {},
+          "lib/net48/SDG.NetTransport.dll": {},
+          "lib/net48/UnityEngine.CoreModule.dll": {},
+          "lib/net48/UnityEngine.PhysicsModule.dll": {},
+          "lib/net48/UnityEngine.dll": {},
+          "lib/net48/UnityEx.dll": {},
+          "lib/net48/UnturnedDat.dll": {},
+          "lib/net48/com.rlabrecque.steamworks.net.dll": {}
+        },
+        "runtime": {
+          "lib/net48/_._": {
+            "related": ".xml"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Lib.Harmony/2.2.2": {
+      "sha512": "70KvWz+DiUELxafsYL/LHxA/jH3PDWeApLo/VwtnrpTvRWQ/eUdPfS/l5funmhZWOy41QXw6UjVv+6C57Nx77A==",
+      "type": "package",
+      "path": "lib.harmony/2.2.2",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "HarmonyLogo.png",
+        "LICENSE",
+        "lib.harmony.2.2.2.nupkg.sha512",
+        "lib.harmony.nuspec",
+        "lib/net35/0Harmony.dll",
+        "lib/net35/0Harmony.xml",
+        "lib/net45/0Harmony.dll",
+        "lib/net45/0Harmony.xml",
+        "lib/net472/0Harmony.dll",
+        "lib/net472/0Harmony.xml",
+        "lib/net48/0Harmony.dll",
+        "lib/net48/0Harmony.xml",
+        "lib/net5.0/0Harmony.dll",
+        "lib/net5.0/0Harmony.xml",
+        "lib/net6.0/0Harmony.dll",
+        "lib/net6.0/0Harmony.xml",
+        "lib/netcoreapp3.0/0Harmony.dll",
+        "lib/netcoreapp3.0/0Harmony.xml",
+        "lib/netcoreapp3.1/0Harmony.dll",
+        "lib/netcoreapp3.1/0Harmony.xml"
+      ]
+    },
+    "RestoreMonarchy.RocketRedist/3.26.3.16": {
+      "sha512": "YBxmfdCbBp+mxTjoy4sFjmRLBYrKu06Y6bt6z3xh4mIptvT6qBNI6tQgWvljjzNpFeB8jbOUxnYI0eJNr6EwNA==",
+      "type": "package",
+      "path": "restoremonarchy.rocketredist/3.26.3.16",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "LICENSE",
+        "README.md",
+        "icon.png",
+        "lib/net48/Rocket.API.dll",
+        "lib/net48/Rocket.Core.dll",
+        "lib/net48/Rocket.Unturned.dll",
+        "restoremonarchy.rocketredist.3.26.3.16.nupkg.sha512",
+        "restoremonarchy.rocketredist.nuspec"
+      ]
+    },
+    "RestoreMonarchy.UnturnedRedist/3.26.3.16": {
+      "sha512": "SgLed8taW/bgShLYFJurgSdIXtULr1M7NaTUlF4ik8n10GYYias2mWO1VRg89zdWVznXnskAuY5r41mmFsxhjg==",
+      "type": "package",
+      "path": "restoremonarchy.unturnedredist/3.26.3.16",
+      "files": [
+        ".nupkg.metadata",
+        ".signature.p7s",
+        "LICENSE",
+        "README.md",
+        "icon.png",
+        "lib/net48/Assembly-CSharp.dll",
+        "lib/net48/Assembly-CSharp.xml",
+        "lib/net48/Newtonsoft.Json.dll",
+        "lib/net48/SDG.NetTransport.dll",
+        "lib/net48/UnityEngine.CoreModule.dll",
+        "lib/net48/UnityEngine.PhysicsModule.dll",
+        "lib/net48/UnityEngine.dll",
+        "lib/net48/UnityEx.dll",
+        "lib/net48/UnturnedDat.dll",
+        "lib/net48/com.rlabrecque.steamworks.net.dll",
+        "restoremonarchy.unturnedredist.3.26.3.16.nupkg.sha512",
+        "restoremonarchy.unturnedredist.nuspec"
+      ]
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net48": [
+      "Lib.Harmony >= 2.2.2",
+      "RestoreMonarchy.RocketRedist >= 3.*"
+    ]
+  },
+  "packageFolders": {
+    "C:\\Users\\heath\\.nuget\\packages\\": {},
+    "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages": {}
+  },
+  "project": {
+    "version": "1.0.0",
+    "restore": {
+      "projectUniqueName": "e:\\UnturnedPlugins\\VortixBots\\VortixBots.csproj",
+      "projectName": "VortixBots",
+      "projectPath": "e:\\UnturnedPlugins\\VortixBots\\VortixBots.csproj",
+      "packagesPath": "C:\\Users\\heath\\.nuget\\packages\\",
+      "outputPath": "e:\\UnturnedPlugins\\VortixBots\\obj\\",
+      "projectStyle": "PackageReference",
+      "fallbackFolders": [
+        "C:\\Program Files (x86)\\Microsoft Visual Studio\\Shared\\NuGetPackages"
+      ],
+      "configFilePaths": [
+        "C:\\Users\\heath\\AppData\\Roaming\\NuGet\\NuGet.Config",
+        "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.FallbackLocation.config",
+        "C:\\Program Files (x86)\\NuGet\\Config\\Microsoft.VisualStudio.Offline.config"
+      ],
+      "originalTargetFrameworks": [
+        "net48"
+      ],
+      "sources": {
+        "C:\\Program Files (x86)\\Microsoft SDKs\\NuGetPackages\\": {},
+        "https://api.nuget.org/v3/index.json": {}
+      },
+      "frameworks": {
+        "net48": {
+          "framework": "net48",
+          "targetAlias": "net48",
+          "projectReferences": {}
+        }
+      },
+      "warningProperties": {
+        "warnAsError": [
+          "NU1605"
+        ]
+      },
+      "restoreAuditProperties": {
+        "enableAudit": "true",
+        "auditLevel": "low",
+        "auditMode": "direct"
+      },
+      "SdkAnalysisLevel": "10.0.400"
+    },
+    "frameworks": {
+      "net48": {
+        "framework": "net48",
+        "targetAlias": "net48",
+        "dependencies": {
+          "Lib.Harmony": {
+            "suppressParent": "All",
+            "target": "Package",
+            "version": "[2.2.2, )"
+          },
+          "RestoreMonarchy.RocketRedist": {
+            "include": "Compile, Build, Native, ContentFiles, Analyzers, BuildTransitive",
+            "target": "Package",
+            "version": "[3.*, )"
+          }
+        },
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.405\\RuntimeIdentifierGraph.json"
+      }
+    }
+  }
+}
