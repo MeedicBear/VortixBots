@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Rocket.API;
 using Rocket.Unturned.Chat;
@@ -128,12 +129,14 @@ namespace VortixStudios.VortixBots.Commands
 
             if (command.Length < 2)
             {
-                UnturnedChat.Say(caller, "Usage: /bot spawn <profileName> [hostile|neutral|passive|dummy] [pathName] [veh:<id>] [onelife|respawn] [45s|respawn:45] [temp|persist]", Color.yellow);
+                UnturnedChat.Say(caller, "Usage: /bot spawn <profileName> [hostile|neutral|passive|dummy] [player|animal|animal:<id>] [pathName] [veh:<id>] [onelife|respawn] [45s|respawn:45] [temp|persist]", Color.yellow);
                 return;
             }
 
             var profileName = command[1];
             BotType? overrideType = null;
+            BotEntityType? overrideEntityType = null;
+            ushort overrideAnimalId = 0;
             string pathName = null;
             bool? oneLife = null;
             float? customRespawnSeconds = null;
@@ -148,6 +151,19 @@ namespace VortixStudios.VortixBots.Commands
                 if (Enum.TryParse<BotType>(arg, true, out var parsedType))
                 {
                     overrideType = parsedType;
+                }
+                else if (arg.Equals("animal", StringComparison.OrdinalIgnoreCase))
+                {
+                    overrideEntityType = BotEntityType.Animal;
+                }
+                else if (arg.Equals("player", StringComparison.OrdinalIgnoreCase))
+                {
+                    overrideEntityType = BotEntityType.Player;
+                }
+                else if (arg.StartsWith("animal:", StringComparison.OrdinalIgnoreCase) && ushort.TryParse(arg.Substring("animal:".Length), out var parsedAnimal))
+                {
+                    overrideEntityType = BotEntityType.Animal;
+                    overrideAnimalId = parsedAnimal;
                 }
                 else if (arg.StartsWith("role:", StringComparison.OrdinalIgnoreCase) && Enum.TryParse<SquadRole>(arg.Substring("role:".Length), true, out var parsedRole))
                 {
@@ -166,12 +182,12 @@ namespace VortixStudios.VortixBots.Commands
                 {
                     oneLife = false;
                 }
-                else if (arg.StartsWith("respawn:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring("respawn:".Length), out var rSec))
+                else if (arg.StartsWith("respawn:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring("respawn:".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out var rSec))
                 {
                     customRespawnSeconds = rSec;
                     oneLife = false;
                 }
-                else if (arg.EndsWith("s", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring(0, arg.Length - 1), out var sSec))
+                else if (arg.EndsWith("s", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring(0, arg.Length - 1), NumberStyles.Float, CultureInfo.InvariantCulture, out var sSec))
                 {
                     customRespawnSeconds = sSec;
                     oneLife = false;
@@ -208,7 +224,7 @@ namespace VortixStudios.VortixBots.Commands
             }
 
             var roleDef = profile.GetSquadRole(role);
-            var bot = manager.SpawnBot(profileName, spawnPos, overrideType, pathName, null, makePersistent, oneLife, customRespawnSeconds, vehicleId, roleDef, role);
+            var bot = manager.SpawnBot(profileName, spawnPos, overrideType, pathName, null, makePersistent, oneLife, customRespawnSeconds, vehicleId, roleDef, role, overrideEntityType, overrideAnimalId);
 
             if (bot != null)
             {
@@ -225,7 +241,8 @@ namespace VortixStudios.VortixBots.Commands
                 }
 
                 string roleInfo = bot.SquadRole != SquadRole.None ? $" [Role: {bot.SquadRole}]" : "";
-                UnturnedChat.Say(caller, $"Spawned bot '{profileName}'{roleInfo} [{bot.Type}]{persistInfo} at ({spawnPos.x:F1}, {spawnPos.y:F1}, {spawnPos.z:F1}).", Color.green);
+                string entityInfo = bot.IsAnimalBot ? $" [Animal:{bot.Animal.id}]" : "";
+                UnturnedChat.Say(caller, $"Spawned bot '{profileName}'{roleInfo}{entityInfo} [{bot.Type}]{persistInfo} at ({spawnPos.x:F1}, {spawnPos.y:F1}, {spawnPos.z:F1}).", Color.green);
             }
             else
             {
@@ -238,10 +255,10 @@ namespace VortixStudios.VortixBots.Commands
             if (command.Length < 2)
             {
                 var lookBot = FindBotOrLookTarget(caller, command, manager, 1);
-                if (lookBot != null && lookBot.Player != null)
+                if (lookBot != null && (lookBot.Player != null || lookBot.IsAnimalBot))
                 {
-                    var sId = lookBot.Player.channel.owner.playerID.steamID.m_SteamID;
-                    var bName = lookBot.Player.channel.owner.playerID.characterName;
+                    var sId = lookBot.BotId != 0UL ? lookBot.BotId : (lookBot.Player != null ? lookBot.Player.channel.owner.playerID.steamID.m_SteamID : 0UL);
+                    var bName = !string.IsNullOrEmpty(lookBot.DisplayName) ? lookBot.DisplayName : (lookBot.Player != null ? lookBot.Player.channel.owner.playerID.characterName : $"Bot_{sId}");
                     manager.DespawnBot(sId);
                     UnturnedChat.Say(caller, $"Despawned targeted bot '{bName}' [{sId}].", Color.green);
                     return;
@@ -260,10 +277,10 @@ namespace VortixStudios.VortixBots.Commands
 
             var targetId = command[1];
             var foundBot = FindBot(targetId, manager);
-            if (foundBot != null && foundBot.Player != null)
+            if (foundBot != null && (foundBot.Player != null || foundBot.IsAnimalBot))
             {
-                var sId = foundBot.Player.channel.owner.playerID.steamID.m_SteamID;
-                var bName = foundBot.Player.channel.owner.playerID.characterName;
+                var sId = foundBot.BotId != 0UL ? foundBot.BotId : (foundBot.Player != null ? foundBot.Player.channel.owner.playerID.steamID.m_SteamID : 0UL);
+                var bName = !string.IsNullOrEmpty(foundBot.DisplayName) ? foundBot.DisplayName : (foundBot.Player != null ? foundBot.Player.channel.owner.playerID.characterName : $"Bot_{sId}");
                 manager.DespawnBot(sId);
                 UnturnedChat.Say(caller, $"Despawned bot '{bName}' [{sId}].", Color.green);
                 return;
@@ -314,8 +331,8 @@ namespace VortixStudios.VortixBots.Commands
             UnturnedChat.Say(caller, $"--- [Active Bots ({totalBots}) - Page {page}/{totalPages}] ---", Color.cyan);
             foreach (var bot in pagedBots)
             {
-                var steamId = bot.Player.channel.owner.playerID.steamID.m_SteamID;
-                var hp = bot.Player.life.health;
+                var steamId = bot.BotId != 0UL ? bot.BotId : (bot.Player != null ? bot.Player.channel.owner.playerID.steamID.m_SteamID : 0UL);
+                var hp = Mathf.RoundToInt(bot.HealthPercent);
                 string timerInfo = "";
                 if (bot.PersistentData != null)
                 {
@@ -331,12 +348,13 @@ namespace VortixStudios.VortixBots.Commands
                 }
                 else if (bot.IsSquadMember)
                 {
-                    var lName = bot.SquadLeader.Player?.channel?.owner?.playerID?.characterName ?? "Leader";
+                    var lName = !string.IsNullOrEmpty(bot.SquadLeader.DisplayName) ? bot.SquadLeader.DisplayName : (bot.SquadLeader.Player?.channel?.owner?.playerID?.characterName ?? "Leader");
                     squadInfo = $" [Member of {lName}]";
                 }
+                string entityTag = bot.IsAnimalBot ? $" [Animal:{bot.Animal.id}]" : "";
                 string roleTag = bot.SquadRole != SquadRole.None ? $" [{bot.SquadRole}]" : "";
                 string frozenTag = bot.IsFrozen ? " <color=#00D2FF>[FROZEN]</color>" : "";
-                UnturnedChat.Say(caller, $"- [{bot.Type}]{roleTag} ID: {steamId}{pId}{squadInfo} | State: {bot.State} | HP: {hp}%{frozenTag}", Color.white);
+                UnturnedChat.Say(caller, $"- [{bot.Type}]{entityTag}{roleTag} ID: {steamId}{pId}{squadInfo} | State: {bot.State} | HP: {hp}%{frozenTag}", Color.white);
             }
 
             if (page < totalPages)
@@ -365,7 +383,7 @@ namespace VortixStudios.VortixBots.Commands
             }
 
             var persistId = command[1];
-            if (!float.TryParse(command[2], out var seconds) || seconds <= 0f)
+            if (!float.TryParse(command[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || seconds <= 0f)
             {
                 UnturnedChat.Say(caller, "Please enter a valid positive number of seconds.", Color.red);
                 return;
@@ -446,7 +464,7 @@ namespace VortixStudios.VortixBots.Commands
 
                 Vector3 destinationPos;
                 string destLabel;
-                if (targetArgs.Count >= 2 && float.TryParse(targetArgs[0], out float tx) && float.TryParse(targetArgs[1], out float tz))
+                if (targetArgs.Count >= 2 && float.TryParse(targetArgs[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float tx) && float.TryParse(targetArgs[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float tz))
                 {
                     destinationPos = new Vector3(tx, Services.RoadNetworkService.SampleGroundY(new Vector3(tx, player.Position.y, tz)), tz);
                     destLabel = $"({tx:F0}, {tz:F0})";
@@ -508,7 +526,7 @@ namespace VortixStudios.VortixBots.Commands
                     {
                         actionType = WaypointActionType.DismountPassengersOnly;
                     }
-                    else if (arg.StartsWith("wait:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring(5), out var wSec))
+                    else if (arg.StartsWith("wait:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring(5), NumberStyles.Float, CultureInfo.InvariantCulture, out var wSec))
                     {
                         actionType = WaypointActionType.Wait;
                         actionValue = wSec;
@@ -518,7 +536,7 @@ namespace VortixStudios.VortixBots.Commands
                         actionType = WaypointActionType.SwitchPath;
                         targetParam = arg.Substring(7);
                     }
-                    else if (arg.StartsWith("speed:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring(6), out var spd))
+                    else if (arg.StartsWith("speed:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring(6), NumberStyles.Float, CultureInfo.InvariantCulture, out var spd))
                     {
                         actionType = WaypointActionType.SetSpeed;
                         actionValue = spd;
@@ -795,17 +813,18 @@ namespace VortixStudios.VortixBots.Commands
                     for (int i = 0; i < bot.SquadMembers.Count; i++)
                     {
                         var m = bot.SquadMembers[i];
-                        if (m != null && m.Player != null)
+                        if (m != null && (m.Player != null || m.IsAnimalBot))
                         {
                             float dist = (m.transform.position - bot.transform.position).magnitude;
                             string rName = m.SquadRole != SquadRole.None ? $" [{m.SquadRole}]" : (m.RoleDefinition != null ? $" [{m.RoleDefinition.RoleName}]" : "");
-                            UnturnedChat.Say(caller, $"  - [{i + 1}] {m.Player.channel.owner.playerID.characterName}{rName} (Dist: {dist:F1}m, HP: {m.Player.life.health}%)", Color.white);
+                            string mName = !string.IsNullOrEmpty(m.DisplayName) ? m.DisplayName : (m.Player != null ? m.Player.channel.owner.playerID.characterName : "Member");
+                            UnturnedChat.Say(caller, $"  - [{i + 1}] {mName}{rName} (Dist: {dist:F1}m, HP: {m.HealthPercent:F0}%)", Color.white);
                         }
                     }
                 }
                 else if (bot.IsSquadMember)
                 {
-                    var lName = bot.SquadLeader.Player?.channel?.owner?.playerID?.characterName ?? "Leader";
+                    var lName = !string.IsNullOrEmpty(bot.SquadLeader.DisplayName) ? bot.SquadLeader.DisplayName : (bot.SquadLeader.Player?.channel?.owner?.playerID?.characterName ?? "Leader");
                     float dist = (bot.transform.position - bot.SquadLeader.transform.position).magnitude;
                     string myRole = bot.SquadRole != SquadRole.None ? $" [{bot.SquadRole}]" : "";
                     UnturnedChat.Say(caller, $"Squad Member{myRole} of '{lName}' | Distance to Leader: {dist:F1}m | Formation: {bot.SquadLeader.Formation}", Color.cyan);
@@ -833,16 +852,18 @@ namespace VortixStudios.VortixBots.Commands
                 }
 
                 UnturnedChat.Say(caller, $"Squad Equipment Roster for '{leader.Profile.Name}' Squad:", Color.cyan);
-                string leaderWep = leader.SelectedWeapon != null ? $"Weapon: {leader.SelectedWeapon.WeaponId} (Ammo: {leader.SelectedWeapon.AmmoId})" : "No Weapon";
-                UnturnedChat.Say(caller, $"  - [Leader] {leader.Player.channel.owner.playerID.characterName} (Role: {leader.SquadRole}) | {leaderWep}", Color.green);
+                string leaderWep = leader.IsAnimalBot ? $"Animal:{leader.Animal.id}" : (leader.SelectedWeapon != null ? $"Weapon: {leader.SelectedWeapon.WeaponId} (Ammo: {leader.SelectedWeapon.AmmoId})" : "No Weapon");
+                string leaderName = !string.IsNullOrEmpty(leader.DisplayName) ? leader.DisplayName : (leader.Player != null ? leader.Player.channel.owner.playerID.characterName : "Leader");
+                UnturnedChat.Say(caller, $"  - [Leader] {leaderName} (Role: {leader.SquadRole}) | {leaderWep}", Color.green);
 
                 for (int i = 0; i < leader.SquadMembers.Count; i++)
                 {
                     var m = leader.SquadMembers[i];
-                    if (m != null && m.Player != null)
+                    if (m != null && (m.Player != null || m.IsAnimalBot))
                     {
-                        string wep = m.SelectedWeapon != null ? $"Weapon: {m.SelectedWeapon.WeaponId} (Ammo: {m.SelectedWeapon.AmmoId})" : "No Weapon";
-                        UnturnedChat.Say(caller, $"  - [Slot {i + 1}] {m.Player.channel.owner.playerID.characterName} (Role: {m.SquadRole}) | {wep} | HP: {m.Player.life.health}%", Color.white);
+                        string wep = m.IsAnimalBot ? $"Animal:{m.Animal.id}" : (m.SelectedWeapon != null ? $"Weapon: {m.SelectedWeapon.WeaponId} (Ammo: {m.SelectedWeapon.AmmoId})" : "No Weapon");
+                        string mName = !string.IsNullOrEmpty(m.DisplayName) ? m.DisplayName : (m.Player != null ? m.Player.channel.owner.playerID.characterName : "Member");
+                        UnturnedChat.Say(caller, $"  - [Slot {i + 1}] {mName} (Role: {m.SquadRole}) | {wep} | HP: {m.HealthPercent:F0}%", Color.white);
                     }
                 }
                 return;
@@ -926,7 +947,7 @@ namespace VortixStudios.VortixBots.Commands
                 {
                     formation = parsedFormation;
                 }
-                else if (arg.StartsWith("spacing:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring("spacing:".Length), out var parsedSpacing))
+                else if (arg.StartsWith("spacing:", StringComparison.OrdinalIgnoreCase) && float.TryParse(arg.Substring("spacing:".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedSpacing))
                 {
                     spacing = Mathf.Clamp(parsedSpacing, 1.5f, 15f);
                 }
@@ -949,7 +970,8 @@ namespace VortixStudios.VortixBots.Commands
 
             if (fireteam.Count > 0)
             {
-                UnturnedChat.Say(caller, $"Spawned 5-bot Fire Team '{profileName}' in {formation} formation! (Leader: {fireteam[0].Player.channel.owner.playerID.characterName}, Spacing: {spacing:F1}m)", Color.green);
+                string leaderName = !string.IsNullOrEmpty(fireteam[0].DisplayName) ? fireteam[0].DisplayName : (fireteam[0].Player?.channel?.owner?.playerID?.characterName ?? profileName);
+                UnturnedChat.Say(caller, $"Spawned 5-bot Fire Team '{profileName}' in {formation} formation! (Leader: {leaderName}, Spacing: {spacing:F1}m)", Color.green);
             }
             else
             {
@@ -980,7 +1002,7 @@ namespace VortixStudios.VortixBots.Commands
             }
 
             float spacing = bot.FormationSpacing;
-            if (command.Length >= 4 && float.TryParse(command[3], out var parsedSpacing))
+            if (command.Length >= 4 && float.TryParse(command[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedSpacing))
             {
                 spacing = Mathf.Clamp(parsedSpacing, 1.5f, 15f);
             }
@@ -1070,7 +1092,7 @@ namespace VortixStudios.VortixBots.Commands
 
             var botArg = command[1];
             float radius = 25f;
-            if (command.Length >= 3 && float.TryParse(command[2], out var parsedRadius))
+            if (command.Length >= 3 && float.TryParse(command[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedRadius))
             {
                 radius = parsedRadius;
             }
@@ -1141,14 +1163,14 @@ namespace VortixStudios.VortixBots.Commands
                         return;
                     }
 
-                    if (command.Length < 4 || !float.TryParse(command[2], out var radius) || !float.TryParse(command[3], out var vehSpeed))
+                    if (command.Length < 4 || !float.TryParse(command[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var radius) || !float.TryParse(command[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var vehSpeed))
                     {
                         UnturnedChat.Say(caller, "Usage: /bot speedzone set <radius> <vehSpeed> [footSpeed]", Color.yellow);
                         return;
                     }
 
                     float footSpeed = 3.2f;
-                    if (command.Length >= 5 && float.TryParse(command[4], out var parsedFootSpeed))
+                    if (command.Length >= 5 && float.TryParse(command[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedFootSpeed))
                     {
                         footSpeed = parsedFootSpeed;
                     }
@@ -1184,29 +1206,38 @@ namespace VortixStudios.VortixBots.Commands
         {
             var bot = FindBotOrLookTarget(caller, command, manager, 1);
 
-            if (bot == null || bot.Player == null || bot.Player.channel == null || bot.Player.channel.owner == null)
+            if (bot == null || (!bot.IsAnimalBot && (bot.Player == null || bot.Player.channel == null || bot.Player.channel.owner == null)))
             {
                 UnturnedChat.Say(caller, "No bot found. Specify a bot ID/name: /bot inspect <id|name> or look directly at a nearby bot.", Color.red);
                 return;
             }
 
-            var p = bot.Player;
-            string charName = p.channel.owner.playerID.characterName;
-            ulong steamId = p.channel.owner.playerID.steamID.m_SteamID;
+            string charName = !string.IsNullOrEmpty(bot.DisplayName) ? bot.DisplayName : (bot.Player != null ? bot.Player.channel.owner.playerID.characterName : "Bot");
+            ulong steamId = bot.BotId != 0UL ? bot.BotId : (bot.Player != null ? bot.Player.channel.owner.playerID.steamID.m_SteamID : 0UL);
             var prof = bot.Profile ?? new BotProfile { Name = "Default" };
-            var pos = p.transform.position;
+            var pos = bot.transform.position;
 
-            string weaponName = "Unarmed";
-            ushort weaponId = p.equipment != null ? p.equipment.itemID : (ushort)0;
-            if (p.equipment != null && p.equipment.asset != null)
-            {
-                weaponName = p.equipment.asset.itemName;
-            }
-
+            string weaponName = bot.IsAnimalBot ? $"Animal:{bot.Animal.id} (FX:{prof.AnimalAttackEffectId})" : "Unarmed";
+            ushort weaponId = 0;
             byte ammo = 0;
-            if (p.equipment != null && p.equipment.useable is UseableGun && p.equipment.state != null && p.equipment.state.Length >= 11)
+            string stanceText = bot.IsAnimalBot ? "Animal" : "STAND";
+
+            if (!bot.IsAnimalBot && bot.Player != null)
             {
-                ammo = p.equipment.state[10];
+                var p = bot.Player;
+                weaponId = p.equipment != null ? p.equipment.itemID : (ushort)0;
+                if (p.equipment != null && p.equipment.asset != null)
+                {
+                    weaponName = p.equipment.asset.itemName;
+                }
+                if (p.equipment != null && p.equipment.useable is UseableGun && p.equipment.state != null && p.equipment.state.Length >= 11)
+                {
+                    ammo = p.equipment.state[10];
+                }
+                if (p.stance != null)
+                {
+                    stanceText = p.stance.stance.ToString();
+                }
             }
 
             string targetInfo = "None";
@@ -1221,11 +1252,11 @@ namespace VortixStudios.VortixBots.Commands
                 targetInfo = $"Zombie ({tDist:F1}m)";
             }
 
-            string leaderName = bot.IsSquadLeader ? "Self (Leader)" : (bot.SquadLeader != null && bot.SquadLeader.Player != null && bot.SquadLeader.Player.channel != null ? bot.SquadLeader.Player.channel.owner.playerID.characterName : "None");
+            string leaderName = bot.IsSquadLeader ? "Self (Leader)" : (bot.SquadLeader != null ? (!string.IsNullOrEmpty(bot.SquadLeader.DisplayName) ? bot.SquadLeader.DisplayName : (bot.SquadLeader.Player?.channel?.owner?.playerID?.characterName ?? "None")) : "None");
 
             UnturnedChat.Say(caller, $"--- [Bot Diagnostic: {charName}] ---", Color.cyan);
-            UnturnedChat.Say(caller, $"ID: {steamId} | Type: {bot.BotType} | Profile: {prof.Name}", Color.white);
-            UnturnedChat.Say(caller, $"State: {bot.State} | Health: {p.life.health}% ({Mathf.RoundToInt(bot.VirtualHealth)}/{Mathf.RoundToInt(bot.EffectiveMaxHealth)} HP) | Stance: {p.stance.stance} | Vehicle: {bot.IsInVehicle}", Color.yellow);
+            UnturnedChat.Say(caller, $"ID: {steamId} | Type: {bot.BotType} | Entity: {(bot.IsAnimalBot ? "Animal" : "Player")} | Profile: {prof.Name}", Color.white);
+            UnturnedChat.Say(caller, $"State: {bot.State} | Health: {bot.HealthPercent:F0}% ({Mathf.RoundToInt(bot.VirtualHealth)}/{Mathf.RoundToInt(bot.EffectiveMaxHealth)} HP) | Stance: {stanceText} | Vehicle: {bot.IsInVehicle}", Color.yellow);
             UnturnedChat.Say(caller, $"Weapon: {weaponName} (ID: {weaponId}) | Ammo: {ammo} | Accuracy: {prof.AimAccuracyPercent:F0}% | MissChance: {prof.MissChancePercent:F0}% (Spread: {prof.MissSpreadDegrees:F1}°)", Color.green);
             UnturnedChat.Say(caller, $"Squad Role: {bot.SquadRole} | Leader: {leaderName} | Members: {bot.SquadMembers.Count} | Formation: {bot.Formation}", Color.white);
             UnturnedChat.Say(caller, $"Target: {targetInfo} | Position: ({pos.x:F1}, {pos.y:F1}, {pos.z:F1})", Color.yellow);
@@ -1350,13 +1381,13 @@ namespace VortixStudios.VortixBots.Commands
             }
 
             var bot = FindBotOrLookTarget(caller, command, manager, 1);
-            if (bot == null || bot.Player == null)
+            if (bot == null || (bot.Player == null && !bot.IsAnimalBot))
             {
                 UnturnedChat.Say(caller, "Usage: /bot tp <botId | name> or look towards a bot.", Color.yellow);
                 return;
             }
 
-            var bName = bot.Player.channel?.owner?.playerID?.characterName ?? "Bot";
+            var bName = !string.IsNullOrEmpty(bot.DisplayName) ? bot.DisplayName : (bot.Player?.channel?.owner?.playerID?.characterName ?? "Bot");
             var targetPos = bot.transform.position + Vector3.up * 0.25f;
             player.Player.teleportToLocation(targetPos, bot.transform.rotation.eulerAngles.y);
             UnturnedChat.Say(caller, $"Teleported to '{bName}' at ({targetPos.x:F1}, {targetPos.y:F1}, {targetPos.z:F1}).", Color.green);
@@ -1377,14 +1408,14 @@ namespace VortixStudios.VortixBots.Commands
             }
 
             var bot = FindBot(command[1], manager);
-            if (bot == null || bot.Player == null)
+            if (bot == null || (bot.Player == null && !bot.IsAnimalBot))
             {
                 UnturnedChat.Say(caller, $"Bot '{command[1]}' not found.", Color.red);
                 return;
             }
 
-            var bName = bot.Player.channel?.owner?.playerID?.characterName ?? "Bot";
-            if (Helpers.ReflectionHelper.ResolveEffectiveVehicle(bot.Player, bot.SpawnedVehicle) != null)
+            var bName = !string.IsNullOrEmpty(bot.DisplayName) ? bot.DisplayName : (bot.Player?.channel?.owner?.playerID?.characterName ?? "Bot");
+            if (!bot.IsAnimalBot && Helpers.ReflectionHelper.ResolveEffectiveVehicle(bot.Player, bot.SpawnedVehicle) != null)
             {
                 bot.BailFromVehicle();
             }
@@ -1392,7 +1423,7 @@ namespace VortixStudios.VortixBots.Commands
             var destPos = player.Position + player.Player.transform.forward * 2.5f;
             destPos.y = Services.RoadNetworkService.SampleRoadGroundY(destPos, player.Position.y + 1.5f, 8f);
             float facingYaw = (player.Player.transform.rotation.eulerAngles.y + 180f) % 360f;
-            bot.Player.teleportToLocation(destPos, facingYaw);
+            bot.TeleportBot(destPos, facingYaw);
             UnturnedChat.Say(caller, $"Teleported '{bName}' to your position.", Color.green);
         }
 
@@ -1408,14 +1439,14 @@ namespace VortixStudios.VortixBots.Commands
             }
 
             var bot = FindBotOrLookTarget(caller, command, manager, 1);
-            if (bot == null || bot.Player == null)
+            if (bot == null || (bot.Player == null && !bot.IsAnimalBot))
             {
                 UnturnedChat.Say(caller, $"Usage: /bot {(freeze ? "freeze" : "unfreeze")} [botId | name | all] or look directly at a bot.", Color.yellow);
                 return;
             }
 
             bot.IsFrozen = freeze;
-            var bName = bot.Player.channel?.owner?.playerID?.characterName ?? "Bot";
+            var bName = !string.IsNullOrEmpty(bot.DisplayName) ? bot.DisplayName : (bot.Player?.channel?.owner?.playerID?.characterName ?? "Bot");
             UnturnedChat.Say(caller, $"Bot '{bName}' is now {actionText}.", freeze ? Color.yellow : Color.green);
         }
 
@@ -1435,14 +1466,14 @@ namespace VortixStudios.VortixBots.Commands
             }
 
             var bot = FindBotOrLookTarget(caller, command, manager, 1);
-            if (bot == null || bot.Player == null)
+            if (bot == null || (bot.Player == null && !bot.IsAnimalBot))
             {
                 UnturnedChat.Say(caller, "Usage: /bot heal [botId | name | all] [amount] or look directly at a bot.", Color.yellow);
                 return;
             }
 
             bot.HealBot(amount);
-            var bName = bot.Player.channel?.owner?.playerID?.characterName ?? "Bot";
+            var bName = !string.IsNullOrEmpty(bot.DisplayName) ? bot.DisplayName : (bot.Player?.channel?.owner?.playerID?.characterName ?? "Bot");
             UnturnedChat.Say(caller, $"Healed bot '{bName}' by {amount}% ({Mathf.RoundToInt(bot.VirtualHealth)}/{Mathf.RoundToInt(bot.EffectiveMaxHealth)} HP).", Color.green);
         }
 
@@ -1466,7 +1497,7 @@ namespace VortixStudios.VortixBots.Commands
 
             foreach (var b in manager.ActiveBots)
             {
-                var charName = b?.Player?.channel?.owner?.playerID?.characterName;
+                var charName = !string.IsNullOrEmpty(b?.DisplayName) ? b.DisplayName : b?.Player?.channel?.owner?.playerID?.characterName;
                 if (!string.IsNullOrEmpty(charName) && charName.IndexOf(identifier, StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return b;
@@ -1493,8 +1524,8 @@ namespace VortixStudios.VortixBots.Commands
 
                 foreach (var b in manager.ActiveBots)
                 {
-                    if (b == null || b.Player == null) continue;
-                    Vector3 toBot = b.Player.transform.position - eyePos;
+                    if (b == null || (b.Player == null && !b.IsAnimalBot)) continue;
+                    Vector3 toBot = b.transform.position - eyePos;
                     float dist = toBot.magnitude;
                     if (dist < 0.001f || dist > maxDist) continue;
                     float dot = Vector3.Dot(lookDir, toBot / dist);

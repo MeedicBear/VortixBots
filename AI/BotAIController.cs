@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using SDG.Unturned;
 using Steamworks;
 using UnityEngine;
+using VortixStudios.VortixBotCore;
 using VortixStudios.VortixBots.API;
 using VortixStudios.VortixBots.Helpers;
 using VortixStudios.VortixBots.Models;
@@ -30,10 +31,32 @@ namespace VortixStudios.VortixBots.AI
         private const ushort SprintKeyMask = 1 << 5;
 
         public Player Player { get; private set; }
+        public Animal Animal { get; private set; }
+        public bool IsAnimalBot => Animal != null;
+        public ulong BotId { get; internal set; }
+        public string DisplayName { get; internal set; }
         public BotProfile Profile { get; private set; }
         public BotType Type { get; set; }
         public BotType BotType => Type;
         public bool IsInVehicle => Player != null && Player.movement != null && Player.movement.getVehicle() != null;
+        public bool IsEntityAlive => !m_IsDead && (IsAnimalBot ? (Animal != null && !Animal.isDead) : (Player != null && Player.life != null && !Player.life.isDead));
+        public float HealthPercent
+        {
+            get
+            {
+                if (m_IsDead) return 0f;
+                if (EffectiveMaxHealth > 0.5f)
+                {
+                    return Mathf.Clamp(Mathf.CeilToInt((VirtualHealth / EffectiveMaxHealth) * 100f), 0, 100);
+                }
+                if (IsAnimalBot)
+                {
+                    ushort maxNative = Animal != null && Animal.asset != null && Animal.asset.health > 0 ? Animal.asset.health : (ushort)100;
+                    return Animal != null ? Mathf.Clamp(Mathf.RoundToInt((Animal.GetHealth() / maxNative) * 100f), 0, 100) : 0f;
+                }
+                return Player != null && Player.life != null ? Player.life.health : 0f;
+            }
+        }
         public bool IsFrozen { get; set; } = false;
         public BotWeaponOption SelectedWeapon { get; private set; }
         public BotSpawnZone SpawnZone { get; set; }
@@ -79,21 +102,7 @@ namespace VortixStudios.VortixBots.AI
         // Non-alloc static buffers shared across all bot instances
         private static readonly Collider[] s_ZombieOverlapBuffer = new Collider[32];
         private static readonly Collider[] s_AllyOverlapBuffer = new Collider[16];
-        private static readonly RaycastHit[] s_DriveGroundHitBuffer = new RaycastHit[12];
-        private static readonly RaycastHit[] s_ObstacleHitBuffer = new RaycastHit[8];
         internal static readonly List<InteractableVehicle> s_NearbyVehiclesBuffer = new List<InteractableVehicle>(16);
-
-        private static readonly Vector2[] s_PerimeterOffsets =
-        {
-            new Vector2(-3.6f, 0.8f),
-            new Vector2(3.6f, 0.8f),
-            new Vector2(3.6f, -3.2f),
-            new Vector2(-3.6f, -3.2f),
-            new Vector2(0f, -5.6f),
-            new Vector2(0f, 5.4f),
-            new Vector2(-4.8f, 3.0f),
-            new Vector2(4.8f, 3.0f)
-        };
 
         internal static InteractableVehicle FindClosestVehicle(Vector3 fromPos, List<InteractableVehicle> list)
         {
@@ -114,34 +123,16 @@ namespace VortixStudios.VortixBots.AI
             return closest;
         }
 
-        // Cached input queue and flags + zero-alloc walking packet ring buffer
+        // Cached input queue and flags + shared VortixBotCore locomotion/driving/hostility state
         private Queue<PlayerInputPacket> m_InputQueue;
         private ushort[] m_InputFlags;
-        private readonly WalkingPlayerInputPacket[] m_WalkPacketRing = CreateWalkPacketRing();
-        private int m_WalkPacketRingIndex;
-
-        private bool m_HasFootMoveIntent;
-        private bool m_FootMoveSprinting;
-        private float m_FootDesiredYaw;
-        private float m_FootDesiredPitch = 90f;
-        private float m_CurrentFootYaw;
-        private float m_FootJumpUntilTime;
-        private float m_FootStrafeUntilTime;
-        private int m_FootStrafeSign;
-        private bool m_SnapFootYaw;
+        private readonly BotFootLocomotionState m_FootState = new BotFootLocomotionState();
+        private readonly BotVehicleDriveState m_DriveState = new BotVehicleDriveState();
+        private readonly BotAnimalMoveState m_AnimalMoveState = new BotAnimalMoveState();
+        private readonly BotHostilityTracker m_HostilityTracker = new BotHostilityTracker();
 
         private ItemGunAsset m_CachedWeaponGunAsset;
         private float m_PendingRawDamage = -1f;
-
-        private static WalkingPlayerInputPacket[] CreateWalkPacketRing()
-        {
-            var ring = new WalkingPlayerInputPacket[4];
-            for (int i = 0; i < ring.Length; i++)
-            {
-                ring[i] = new WalkingPlayerInputPacket();
-            }
-            return ring;
-        }
 
         private int m_CurrentWaypointIndex;
         private Vector3 m_TargetDestination;
@@ -149,11 +140,9 @@ namespace VortixStudios.VortixBots.AI
         private float m_NextAttackTime;
         private float m_NextHealTime;
         private float m_NextWeaponCheckTime;
-        private float m_NextInputPacketTime;
         private float m_IdleWaitTimer;
         private float m_FleeTimer;
         private float m_CurrentSpeedOverride;
-        private uint m_SimulationFrame;
         private bool m_IsDead;
         private Player m_PendingDamageInstigator;
         private float m_PendingDamageTimestamp = -999f;
@@ -166,15 +155,10 @@ namespace VortixStudios.VortixBots.AI
         private ushort m_CachedTurretItemId;
         private ItemGunAsset m_CachedTurretGunAsset;
         private float m_NextSurvivalTickTime;
-        private float m_CachedFootGroundY = float.NaN;
-        private Vector3 m_LastFootProgressPos;
-        private float m_LastFootProgressCheckTime;
         private bool m_HasDriveCommand;
         private Vector3 m_DriveDest;
         private float m_DriveSpeed;
         private float m_DriveThrottle;
-        private Vector3 m_DriveLookaheadNext;
-        private bool m_HasDriveLookaheadNext;
         private Vector3 m_LastDriveProgressPos;
         private float m_LastDriveProgressTime;
         private float m_NextParkedPacketTime;
@@ -183,10 +167,32 @@ namespace VortixStudios.VortixBots.AI
         private void Awake()
         {
             Player = GetComponent<Player>();
+            Animal = GetComponent<Animal>();
         }
 
         private void Start()
         {
+            SpawnPosition = transform.position;
+            m_TargetDestination = SpawnPosition;
+            m_NextPerceptionCheckTime = Time.time + Random.Range(0.1f, 0.4f);
+
+            if (IsAnimalBot)
+            {
+                m_AnimalMoveState.Reset(SpawnPosition, transform.rotation.eulerAngles.y, Time.time);
+
+                if (Profile != null && !string.IsNullOrEmpty(Profile.DefaultMissionName))
+                {
+                    var mission = VortixBotsPlugin.Instance?.BotManager?.GetMission(Profile.DefaultMissionName);
+                    if (mission != null)
+                    {
+                        StartMission(mission);
+                    }
+                }
+
+                VortixBotsAPI.FireOnBotSpawned(this);
+                return;
+            }
+
             if (Player == null) return;
 
             Player.life.onDamaged += OnDamaged;
@@ -198,18 +204,14 @@ namespace VortixStudios.VortixBots.AI
                 m_InputFlags = ReflectionHelper.GetInputFlags(Player.input);
             }
 
-            SpawnPosition = transform.position;
-            m_TargetDestination = SpawnPosition;
-            m_LastFootProgressPos = SpawnPosition;
-            m_LastFootProgressCheckTime = Time.time;
-            m_CurrentFootYaw = transform.rotation.eulerAngles.y;
-            m_FootDesiredYaw = m_CurrentFootYaw;
-            m_FootDesiredPitch = 90f;
+            m_FootState.LastFootProgressPos = SpawnPosition;
+            m_FootState.LastFootProgressCheckTime = Time.time;
+            m_FootState.CurrentFootYaw = transform.rotation.eulerAngles.y;
+            m_FootState.FootDesiredYaw = m_FootState.CurrentFootYaw;
+            m_FootState.FootDesiredPitch = 90f;
 
             // In Unturned, 90f is horizontal level eye level (0 = sky, 180 = feet)
-            ReflectionHelper.SetLook(Player.look, m_CurrentFootYaw, 90f);
-
-            m_NextPerceptionCheckTime = Time.time + Random.Range(0.1f, 0.4f);
+            ReflectionHelper.SetLook(Player.look, m_FootState.CurrentFootYaw, 90f);
 
             // Small delay to ensure player equipment component is fully ready
             StartCoroutine(DelayedInitializeLoadout());
@@ -257,6 +259,10 @@ namespace VortixStudios.VortixBots.AI
                 Player.life.onDamaged -= OnDamaged;
                 Player.life.onLifeUpdated -= OnLifeUpdated;
             }
+            if (Animal != null)
+            {
+                BotAnimalEngine.ReleaseManagedAnimal(Animal, killIfAlive: false, Vector3.zero);
+            }
         }
 
         public void Initialize(BotProfile profile, BotType type, BotWeaponOption weapon, BotSpawnZone zone = null, PatrolPath path = null, PersistentBotData persistentData = null, SquadRoleDefinition roleDef = null, SquadRole role = SquadRole.None)
@@ -271,6 +277,11 @@ namespace VortixStudios.VortixBots.AI
             SquadRole = role != SquadRole.None ? role : (roleDef?.Role ?? SquadRole.None);
             Formation = Profile.DefaultFormation;
             FormationSpacing = Profile.DefaultFormationSpacing;
+
+            BotId = Player != null && Player.channel != null && Player.channel.owner != null && !(Player.channel.owner.playerID is null)
+                ? Player.channel.owner.playerID.steamID.m_SteamID
+                : 0UL;
+            DisplayName = Player?.channel?.owner?.playerID?.characterName ?? Profile.Name;
 
             float maxHealth = Profile.MaxHealth;
             if (RoleDefinition != null && RoleDefinition.HealthMultiplier > 0f)
@@ -292,15 +303,67 @@ namespace VortixStudios.VortixBots.AI
             }
         }
 
+        public void InitializeAnimal(ulong botId, string displayName, BotProfile profile, BotType type, BotSpawnZone zone = null, PatrolPath path = null, PersistentBotData persistentData = null, SquadRoleDefinition roleDef = null, SquadRole role = SquadRole.None)
+        {
+            BotId = botId;
+            DisplayName = !string.IsNullOrEmpty(displayName) ? displayName : (profile != null ? profile.Name : $"Animal_{botId}");
+            Profile = profile ?? new BotProfile();
+            Type = type;
+            SelectedWeapon = null;
+            SpawnZone = zone;
+            PatrolPath = path;
+            PersistentData = persistentData;
+            RoleDefinition = roleDef;
+            SquadRole = role != SquadRole.None ? role : (roleDef?.Role ?? SquadRole.None);
+            Formation = Profile.DefaultFormation;
+            FormationSpacing = Profile.DefaultFormationSpacing;
+
+            float maxHealth = Profile.MaxHealth;
+            if (RoleDefinition != null && RoleDefinition.HealthMultiplier > 0f)
+            {
+                maxHealth *= RoleDefinition.HealthMultiplier;
+            }
+
+            EffectiveMaxHealth = Mathf.Max(1f, maxHealth > 0f ? maxHealth : 100f);
+            VirtualHealth = EffectiveMaxHealth;
+            float virtualHp = VirtualHealth;
+            BotAnimalEngine.ApplyAnimalHeal(Animal, ref virtualHp, EffectiveMaxHealth, 100);
+            VirtualHealth = virtualHp;
+        }
+
+        public void TeleportBot(Vector3 pos, float yaw)
+        {
+            if (IsAnimalBot)
+            {
+                BotAnimalEngine.TeleportAnimal(Animal, m_AnimalMoveState, pos, yaw);
+            }
+            else if (Player != null)
+            {
+                Player.teleportToLocation(pos, yaw);
+            }
+        }
+
         public void HealBot(byte amount)
         {
-            if (Player == null || Player.life == null || m_IsDead) return;
-            Player.life.askHeal(amount, false, false);
-            if (EffectiveMaxHealth > 0f)
+            if (m_IsDead) return;
+            float maxHp = EffectiveMaxHealth > 0f ? EffectiveMaxHealth : 100f;
+            byte scaledHp = EffectiveMaxHealth > 0f && Mathf.Abs(EffectiveMaxHealth - 100f) > 0.5f
+                ? (byte)Mathf.Clamp(Mathf.CeilToInt((amount / 100f) * EffectiveMaxHealth), 1, 255)
+                : amount;
+            float virtualHp = VirtualHealth;
+
+            if (IsAnimalBot)
             {
-                float healScaled = (amount / 100f) * EffectiveMaxHealth;
-                VirtualHealth = Mathf.Min(EffectiveMaxHealth, VirtualHealth + healScaled);
+                if (Animal == null || Animal.isDead) return;
+                BotAnimalEngine.ApplyAnimalHeal(Animal, ref virtualHp, maxHp, scaledHp);
             }
+            else
+            {
+                if (Player == null || Player.life == null) return;
+                BotVirtualHealth.ApplyHeal(Player, ref virtualHp, maxHp, scaledHp);
+            }
+
+            VirtualHealth = virtualHp;
         }
 
         public void RebindConfigReferences(BotProfile newProfile, PatrolPath newPath, BotSpawnZone newZone, PersistentBotData newPersistent)
@@ -326,12 +389,14 @@ namespace VortixStudios.VortixBots.AI
         public void ClearTargetIfPlayer(ulong steamId)
         {
             if (steamId == 0UL) return;
+            m_HostilityTracker.ClearHostile(steamId);
             if (TargetPlayer != null && TargetPlayer.channel != null && TargetPlayer.channel.owner != null &&
                 !(TargetPlayer.channel.owner.playerID is null) && TargetPlayer.channel.owner.playerID.steamID.m_SteamID == steamId)
             {
                 TargetPlayer = null;
                 if (State == EBotState.Chase || State == EBotState.Attack)
                 {
+                    m_FootState.HasFootMoveIntent = false;
                     m_IdleWaitTimer = Time.time + 1.0f;
                     State = EBotState.Idle;
                 }
@@ -426,13 +491,14 @@ namespace VortixStudios.VortixBots.AI
             }
             TargetPlayer = null;
             TargetZombie = null;
+            m_FootState.HasFootMoveIntent = false;
             m_IdleWaitTimer = Time.time + Random.Range(1.2f, 2.5f);
             State = EBotState.Idle;
         }
 
         private void FixedUpdate()
         {
-            if (m_IsDead || IsFrozen) return;
+            if (m_IsDead || IsFrozen || IsAnimalBot) return;
             if (Player == null || Player.life == null || Player.life.isDead) return;
 
             var vehicle = Player.movement != null ? Player.movement.getVehicle() : null;
@@ -443,20 +509,48 @@ namespace VortixStudios.VortixBots.AI
                     (m_InputQueue == null || m_InputQueue.Count == 0))
                 {
                     Vector3 curPos = ReflectionHelper.GetVehicleRealPosition(vehicle);
-                    DriveVehicleStep(vehicle, curPos, m_DriveDest, m_DriveSpeed, m_DriveThrottle, PlayerInput.RATE);
+                    BotVehicleKinematics.DriveVehicleStep(
+                        Player,
+                        m_InputQueue,
+                        m_DriveState,
+                        vehicle,
+                        curPos,
+                        m_DriveDest,
+                        !m_DriveState.HasLookaheadNext,
+                        m_DriveSpeed,
+                        m_DriveThrottle,
+                        PlayerInput.RATE,
+                        ChassisGroundOffset,
+                        out m_LastVehicleGroundY);
                 }
                 return;
             }
 
-            if (vehicle == null && Type != BotType.Dummy && m_InputQueue != null && Player.input != null && m_InputQueue.Count < 4)
+            if (vehicle == null && Type != BotType.Dummy && m_InputQueue != null && Player.input != null &&
+                m_InputQueue.Count < 2 && !ReflectionHelper.IsPendingVehicleChange(Player))
             {
-                EnqueueFixedFootPacket();
+                BotFootLocomotion.EnqueueFixedFootPacket(Player, m_FootState, m_InputQueue, m_InputFlags);
             }
         }
 
         private void Update()
         {
-            if (m_IsDead || Player == null || Player.life.isDead) return;
+            if (m_IsDead) return;
+            if (IsAnimalBot)
+            {
+                if (Animal == null || Animal.isDead)
+                {
+                    m_IsDead = true;
+                    State = EBotState.Dead;
+                    HandleDeath();
+                    return;
+                }
+            }
+            else if (Player == null || Player.life.isDead)
+            {
+                return;
+            }
+
             if (IsFrozen)
             {
                 m_HasDriveCommand = false;
@@ -472,15 +566,19 @@ namespace VortixStudios.VortixBots.AI
 
             if (Type == BotType.Dummy) return;
 
-            var effectiveVehicle = ReflectionHelper.ResolveEffectiveVehicle(Player, SpawnedVehicle);
-
-            // Periodic weapon equip verification (only when dismounted)
-            if (Time.time >= m_NextWeaponCheckTime)
+            InteractableVehicle effectiveVehicle = null;
+            if (!IsAnimalBot)
             {
-                m_NextWeaponCheckTime = Time.time + 2.0f;
-                if (effectiveVehicle == null)
+                effectiveVehicle = ReflectionHelper.ResolveEffectiveVehicle(Player, SpawnedVehicle);
+
+                // Periodic weapon equip verification (only when dismounted)
+                if (Time.time >= m_NextWeaponCheckTime)
                 {
-                    EnsureWeaponEquipped();
+                    m_NextWeaponCheckTime = Time.time + 2.0f;
+                    if (effectiveVehicle == null)
+                    {
+                        EnsureWeaponEquipped();
+                    }
                 }
             }
 
@@ -494,6 +592,7 @@ namespace VortixStudios.VortixBots.AI
             // Vehicle Check
             if (effectiveVehicle != null)
             {
+                m_FootState.HasFootMoveIntent = false;
                 HandleVehicleState(effectiveVehicle);
                 return;
             }
@@ -535,9 +634,20 @@ namespace VortixStudios.VortixBots.AI
 
         private void MaintainVitals()
         {
-            if (Player == null || Player.life == null) return;
             var settings = VortixBotsPlugin.Instance?.BotManager?.ConfigManager?.Settings;
             if (settings != null && !settings.MaintainBotVitals) return;
+
+            if (IsAnimalBot)
+            {
+                if (TargetPlayer == null && TargetZombie == null && Type != BotType.Dummy &&
+                    Time.time - LastDamageTime > 15f && VirtualHealth < EffectiveMaxHealth)
+                {
+                    HealBot(5);
+                }
+                return;
+            }
+
+            if (Player == null || Player.life == null) return;
 
             if (Player.life.food < 90) Player.life.serverModifyFood(20f);
             if (Player.life.water < 90) Player.life.serverModifyWater(20f);
@@ -557,6 +667,7 @@ namespace VortixStudios.VortixBots.AI
 
         private void SetStanceIfNeeded(EPlayerStance desired)
         {
+            if (IsAnimalBot) return;
             if (Player != null && Player.stance != null && Player.stance.stance != desired)
             {
                 Player.stance.checkStance(desired, true);
@@ -578,7 +689,7 @@ namespace VortixStudios.VortixBots.AI
 
             CheckTransitionZones();
 
-            if (Profile != null && Profile.AutoEnterNearbyVehicles && Player.movement.getVehicle() == null && TargetPlayer == null && TargetZombie == null)
+            if (!IsAnimalBot && Profile != null && Profile.AutoEnterNearbyVehicles && Player.movement.getVehicle() == null && TargetPlayer == null && TargetZombie == null)
             {
                 CheckProximityAutoBoarding();
             }
@@ -655,7 +766,7 @@ namespace VortixStudios.VortixBots.AI
             bool isNight = LightingManager.time > (LightingManager.cycle * LightingManager.day);
             if (isNight)
             {
-                bool hasNvg = Player.clothing != null && (Player.clothing.glasses == 334 || Player.clothing.glasses == 1044);
+                bool hasNvg = Player != null && Player.clothing != null && (Player.clothing.glasses == 334 || Player.clothing.glasses == 1044);
                 if (!hasNvg)
                 {
                     range *= (settings?.NightPerceptionMultiplier ?? 0.5f);
@@ -717,7 +828,11 @@ namespace VortixStudios.VortixBots.AI
                     {
                         bool badReputation = Profile.CheckReputation && candidate.skills != null && candidate.skills.reputation < Profile.ReputationThreshold;
                         float aggroTimeout = manager?.ConfigManager?.Settings?.NeutralAggroDurationSeconds ?? 90f;
-                        bool isActiveAttacker = candidate == LastAttacker && (aggroTimeout <= 0f || Time.time - LastDamageTime <= aggroTimeout);
+                        ulong candId = candidate.channel != null && candidate.channel.owner != null && !(candidate.channel.owner.playerID is null)
+                            ? candidate.channel.owner.playerID.steamID.m_SteamID
+                            : 0UL;
+                        bool isActiveAttacker = (candId != 0UL && m_HostilityTracker.IsHostile(candId)) ||
+                            (candidate == LastAttacker && (aggroTimeout <= 0f || Time.time - LastDamageTime <= aggroTimeout));
                         if (!badReputation && !isActiveAttacker)
                         {
                             continue;
@@ -781,16 +896,9 @@ namespace VortixStudios.VortixBots.AI
 
         private bool HasLineOfSight(Vector3 targetEyePos)
         {
-            var myEye = transform.position + Vector3.up * 1.6f;
-            var direction = targetEyePos - myEye;
-            var distance = direction.magnitude;
-
-            if (distance < 0.05f) return true;
-
-            var dirNorm = direction / distance;
-            var eyePos = myEye + dirNorm * 0.25f;
-
-            return !Physics.Raycast(eyePos, dirNorm, distance, RayMasks.BLOCK_COLLISION);
+            Vector3 myEye = transform.position + Vector3.up * 1.6f;
+            Transform vehTransform = SpawnedVehicle != null ? SpawnedVehicle.transform : null;
+            return BotCombatUtility.HasLineOfSight(myEye, targetEyePos, transform, vehTransform);
         }
 
         private bool CheckLeashExceeded()
@@ -822,7 +930,8 @@ namespace VortixStudios.VortixBots.AI
         {
             if (Time.time < m_IdleWaitTimer)
             {
-                SetStationaryLookIntent(Player.look != null ? Player.look.yaw : m_CurrentFootYaw, 90f, snapYaw: false);
+                float idleYaw = Player != null && Player.look != null ? Player.look.yaw : m_AnimalMoveState.CurrentYaw;
+                SetStationaryLookIntent(idleYaw, 90f, snapYaw: false);
                 return;
             }
 
@@ -1006,9 +1115,13 @@ namespace VortixStudios.VortixBots.AI
             AimAt(targetPos + Vector3.up * 1.4f);
 
             // Replicate stationary look yaw/pitch via FixedUpdate ring buffer
-            if (Player.look != null)
+            if (Player != null && Player.look != null)
             {
                 SetStationaryLookIntent(Player.look.yaw, Player.look.pitch, snapYaw: true);
+            }
+            else if (IsAnimalBot)
+            {
+                SetStationaryLookIntent(m_AnimalMoveState.CurrentYaw, 90f, snapYaw: true);
             }
 
             if (Time.time >= m_NextAttackTime)
@@ -1062,33 +1175,95 @@ namespace VortixStudios.VortixBots.AI
 
         private Vector3 ResolveShotDirection(Vector3 lookOrigin, Vector3 aimDir, float accuracy, float missSpread, bool updateAim, out bool isHit, out float roll)
         {
-            roll = Random.Range(0f, 100f);
-            isHit = roll <= accuracy;
-            if (isHit)
+            Vector3 dir = BotCombatUtility.ResolveShotDirection(aimDir, accuracy, missSpread, out isHit, out roll);
+            if (!isHit && updateAim)
             {
-                return aimDir;
+                AimAt(lookOrigin + dir * 30f);
             }
-
-            float devAngle = Random.Range(missSpread * 0.7f, missSpread * 1.3f);
-            Quaternion deviation = Quaternion.AngleAxis(devAngle, Random.insideUnitSphere.normalized);
-            Vector3 deviated = (deviation * aimDir).normalized;
-
-            if (updateAim)
-            {
-                AimAt(lookOrigin + deviated * 30f);
-            }
-
-            return deviated;
+            return dir;
         }
 
         private void PerformAttack()
         {
+            ComputeCombatModifiers(out float accuracy, out float damage, out _);
+            float missSpread = Mathf.Max(1.0f, Profile.MissSpreadDegrees);
+
+            if (IsAnimalBot)
+            {
+                if (Animal == null || Animal.isDead) return;
+                float effectiveRange = Profile.AttackRange;
+                if (RoleDefinition != null && RoleDefinition.RangeMultiplier > 0f)
+                {
+                    effectiveRange *= RoleDefinition.RangeMultiplier;
+                }
+                bool isRanged = effectiveRange > 4.5f;
+                ushort fxId = isRanged ? Profile.AnimalAttackEffectId : (ushort)0;
+                Vector3 lookOrigin = transform.position + Vector3.up * 1.35f;
+
+                if (TargetPlayer != null)
+                {
+                    Vector3 targetCenter = TargetPlayer.transform.position + Vector3.up * 1.2f;
+                    if (!HasLineOfSight(targetCenter))
+                    {
+                        State = EBotState.Chase;
+                        return;
+                    }
+
+                    Vector3 aimDir = (targetCenter - lookOrigin).normalized;
+                    Vector3 fireDir = ResolveShotDirection(lookOrigin, aimDir, accuracy, missSpread, true, out bool isHit, out float roll);
+                    BotAnimalEngine.PlayAnimalAttackAnimation(Animal, fxId, lookOrigin);
+
+                    if (isHit)
+                    {
+                        EDeathCause cause = (isRanged && fxId != 0) ? EDeathCause.GUN : EDeathCause.ANIMAL;
+                        BotDamageHelper.DamageTargetFromAnimal(Animal, TargetPlayer, damage, fireDir, Profile.HeadshotChancePercent, cause);
+                    }
+
+                    if (BotLogger.ShouldLog)
+                    {
+                        string botName = DisplayName ?? "AnimalBot";
+                        string targetName = TargetPlayer.channel?.owner?.playerID?.characterName ?? "Player";
+                        float dist = Vector3.Distance(transform.position, TargetPlayer.transform.position);
+                        BotLogger.LogCombat(botName, targetName, dist, accuracy, roll, isHit, isHit ? damage : 0f, isHit ? 0f : missSpread);
+                    }
+                }
+                else if (TargetZombie != null && !TargetZombie.isDead)
+                {
+                    Vector3 targetCenter = TargetZombie.transform.position + Vector3.up * 1.4f;
+                    if (!HasLineOfSight(targetCenter))
+                    {
+                        State = EBotState.Chase;
+                        return;
+                    }
+
+                    Vector3 aimDir = (targetCenter - lookOrigin).normalized;
+                    Vector3 fireDir = ResolveShotDirection(lookOrigin, aimDir, accuracy, missSpread, true, out bool isHit, out float roll);
+                    BotAnimalEngine.PlayAnimalAttackAnimation(Animal, fxId, lookOrigin);
+
+                    if (isHit)
+                    {
+                        var param = new DamageZombieParameters(TargetZombie, fireDir, damage)
+                        {
+                            limb = ELimb.SKULL,
+                            times = 1f,
+                            respectArmor = true
+                        };
+                        DamageTool.damageZombie(param, out _, out _);
+                    }
+
+                    if (BotLogger.ShouldLog)
+                    {
+                        string botName = DisplayName ?? "AnimalBot";
+                        float dist = Vector3.Distance(transform.position, TargetZombie.transform.position);
+                        BotLogger.LogCombat(botName, "Zombie", dist, accuracy, roll, isHit, isHit ? damage : 0f, isHit ? 0f : missSpread);
+                    }
+                }
+                return;
+            }
+
             if (Player == null) return;
 
             EnsureWeaponEquipped();
-            ComputeCombatModifiers(out float accuracy, out float damage, out _);
-
-            float missSpread = Mathf.Max(1.0f, Profile.MissSpreadDegrees);
             bool isGun = Player.equipment != null && Player.equipment.asset is ItemGunAsset;
 
             // 1. Attack Target Player or Rival Bot
@@ -1259,6 +1434,14 @@ namespace VortixStudios.VortixBots.AI
             {
                 LastAttacker = attacker;
                 LastDamageTime = Time.time;
+                ulong attackerId = attacker.channel != null && attacker.channel.owner != null && !(attacker.channel.owner.playerID is null)
+                    ? attacker.channel.owner.playerID.steamID.m_SteamID
+                    : 0UL;
+                if (attackerId != 0UL)
+                {
+                    float aggroTimeout = VortixBotsPlugin.Instance?.BotManager?.ConfigManager?.Settings?.NeutralAggroDurationSeconds ?? 90f;
+                    m_HostilityTracker.FlagHostile(attackerId, aggroTimeout > 0f ? aggroTimeout : 90f);
+                }
             }
 
             VortixBotsAPI.FireOnBotDamaged(this, attacker, damage);
@@ -1274,6 +1457,11 @@ namespace VortixStudios.VortixBots.AI
 
                 HealBot(100);
                 return;
+            }
+
+            if (Mathf.Abs(EffectiveMaxHealth - 100f) <= 0.5f && Player != null && Player.life != null)
+            {
+                VirtualHealth = Player.life.health;
             }
 
             var callout = Profile.PickRandomCallout(Profile.CalloutDamage);
@@ -1339,12 +1527,106 @@ namespace VortixStudios.VortixBots.AI
             }
         }
 
+        internal void OnAnimalDamaged(Player attacker, EDeathCause cause, float rawDamage)
+        {
+            if (m_IsDead || !IsAnimalBot) return;
+            m_LastDeathCause = cause;
+            bool shouldCallout = Time.time - LastDamageTime >= 4.0f;
+
+            if (attacker != null)
+            {
+                LastAttacker = attacker;
+                LastDamageTime = Time.time;
+                ulong attackerId = attacker.channel != null && attacker.channel.owner != null && !(attacker.channel.owner.playerID is null)
+                    ? attacker.channel.owner.playerID.steamID.m_SteamID
+                    : 0UL;
+                if (attackerId != 0UL)
+                {
+                    float aggroTimeout = VortixBotsPlugin.Instance?.BotManager?.ConfigManager?.Settings?.NeutralAggroDurationSeconds ?? 90f;
+                    m_HostilityTracker.FlagHostile(attackerId, aggroTimeout > 0f ? aggroTimeout : 90f);
+                }
+            }
+
+            byte dmgByte = (byte)Mathf.Clamp(Mathf.RoundToInt(rawDamage), 0, 255);
+            VortixBotsAPI.FireOnBotDamaged(this, attacker, dmgByte);
+
+            if (Type == BotType.Dummy)
+            {
+                if (attacker != null)
+                {
+                    ChatHelper.SendToPlayer(attacker, $"<color=#FFD700>[Dummy]</color> Hit for <b><color=#FF4444>{rawDamage:F0}</color></b> DMG! (MaxHP: {EffectiveMaxHealth:F0})", Color.white);
+                }
+                HealBot(100);
+                return;
+            }
+
+            if (shouldCallout)
+            {
+                BroadcastCallout(Profile.PickRandomCallout(Profile.CalloutDamage), Color.red);
+            }
+
+            if (attacker != null)
+            {
+                if (IsSquadLeader)
+                {
+                    for (int i = 0; i < SquadMembers.Count; i++)
+                    {
+                        var m = SquadMembers[i];
+                        if (m != null && !m.m_IsDead && m.TargetPlayer == null && m.Type != BotType.Passive)
+                        {
+                            m.SetTargetPlayer(attacker);
+                        }
+                    }
+                }
+                else if (SquadLeader != null)
+                {
+                    if (!SquadLeader.m_IsDead && SquadLeader.TargetPlayer == null && SquadLeader.Type != BotType.Passive)
+                    {
+                        SquadLeader.SetTargetPlayer(attacker);
+                    }
+                    for (int i = 0; i < SquadLeader.SquadMembers.Count; i++)
+                    {
+                        var m = SquadLeader.SquadMembers[i];
+                        if (m != null && m != this && m.TargetPlayer == null && m.Type != BotType.Passive)
+                        {
+                            m.SetTargetPlayer(attacker);
+                        }
+                    }
+                }
+            }
+
+            if (Type == BotType.Neutral && TargetPlayer == null && attacker != null)
+            {
+                SetTargetPlayer(attacker);
+                AlertNearbyAllies(attacker);
+            }
+            else if (Type == BotType.Passive)
+            {
+                BotAnimalEngine.PlayAnimalStartleAnimation(Animal);
+                var fleeDir = attacker != null
+                    ? (transform.position - attacker.transform.position).normalized
+                    : -transform.forward;
+
+                m_TargetDestination = transform.position + fleeDir * 30f;
+                m_FleeTimer = Time.time + 8f;
+                State = EBotState.Flee;
+            }
+        }
+
         public void OnVehicleAttacked(Player attacker)
         {
             if (m_IsDead || attacker == null || Type == BotType.Dummy) return;
 
             LastAttacker = attacker;
             LastDamageTime = Time.time;
+            ulong attackerId = attacker.channel != null && attacker.channel.owner != null && !(attacker.channel.owner.playerID is null)
+                ? attacker.channel.owner.playerID.steamID.m_SteamID
+                : 0UL;
+            if (attackerId != 0UL)
+            {
+                float aggroTimeout = VortixBotsPlugin.Instance?.BotManager?.ConfigManager?.Settings?.NeutralAggroDurationSeconds ?? 90f;
+                m_HostilityTracker.FlagHostile(attackerId, aggroTimeout > 0f ? aggroTimeout : 90f);
+            }
 
             if (Type == BotType.Hostile || Type == BotType.Neutral)
             {
@@ -1494,7 +1776,7 @@ namespace VortixStudios.VortixBots.AI
                 if (Profile.KillBroadcast && !string.IsNullOrEmpty(Profile.KillBroadcastMessage))
                 {
                     string killerName = LastAttacker.channel?.owner?.playerID?.characterName ?? "Survivor";
-                    string botName = Player.channel?.owner?.playerID?.characterName ?? Profile.Name;
+                    string botName = !string.IsNullOrEmpty(DisplayName) ? DisplayName : (Player?.channel?.owner?.playerID?.characterName ?? Profile.Name);
                     var msg = Profile.KillBroadcastMessage
                         .Replace("{KillerName}", killerName)
                         .Replace("{BotName}", botName)
@@ -1531,7 +1813,7 @@ namespace VortixStudios.VortixBots.AI
                     }
                 }
             }
-            else
+            else if (Player != null && Player.inventory != null)
             {
                 // Clear inventory to ensure nothing drops on death
                 try
@@ -1548,6 +1830,11 @@ namespace VortixStudios.VortixBots.AI
                 catch
                 {
                 }
+            }
+
+            if (IsAnimalBot)
+            {
+                BotAnimalEngine.ReleaseManagedAnimal(Animal, killIfAlive: false, Vector3.zero);
             }
 
             manager?.OnBotDied(this);
@@ -1597,144 +1884,33 @@ namespace VortixStudios.VortixBots.AI
         private void MoveTowards(Vector3 destination, float speed, bool sprint)
         {
             float effectiveSpeed = GetRegulatedSpeed(speed, false);
-            var dir = destination - transform.position;
-            dir.y = 0f;
-
-            if (dir.sqrMagnitude < 0.05f)
+            if (IsAnimalBot)
             {
-                SetStationaryLookIntent(m_CurrentFootYaw, 90f, snapYaw: false);
+                BotAnimalEngine.StepAnimalMovement(Animal, m_AnimalMoveState, destination, effectiveSpeed, sprint, Time.deltaTime);
                 return;
             }
-
-            var normalizedDir = dir.normalized;
-            var targetYaw = (Mathf.Atan2(normalizedDir.x, normalizedDir.z) * Mathf.Rad2Deg + 360f) % 360f;
-
-            // Foot stuck detection & alternate sidestep/jump unblock (Reanimate pattern)
-            float now = Time.time;
-            if (now - m_LastFootProgressCheckTime >= 1.25f)
-            {
-                float dx = transform.position.x - m_LastFootProgressPos.x;
-                float dz = transform.position.z - m_LastFootProgressPos.z;
-                float movedSqr = (dx * dx) + (dz * dz);
-                m_LastFootProgressPos = transform.position;
-                m_LastFootProgressCheckTime = now;
-
-                if (movedSqr < 0.25f)
-                {
-                    m_FootJumpUntilTime = now + 0.25f;
-                    m_FootStrafeSign = m_FootStrafeSign <= 0 ? 1 : -1;
-                    m_FootStrafeUntilTime = now + 0.65f;
-                }
-            }
-
-            // Low obstacle forward jump probe (throttled to every 3 frames)
-            if (now >= m_FootJumpUntilTime && Player.movement != null && Player.movement.isGrounded && (Time.frameCount % 3) == 0)
-            {
-                var forwardOrigin = transform.position + Vector3.up * 0.5f;
-                if (Physics.Raycast(forwardOrigin, normalizedDir, 1.25f, RayMasks.BLOCK_COLLISION))
-                {
-                    m_FootJumpUntilTime = now + 0.25f;
-                }
-            }
-
-            if (Player.movement != null)
-            {
-                float baseSpeed = sprint ? VanillaSprintSpeed : VanillaStandSpeed;
-                Player.movement.pluginSpeedMultiplier = Mathf.Clamp(effectiveSpeed / baseSpeed, 0.1f, 3.5f);
-            }
-
-            m_HasFootMoveIntent = true;
-            m_FootMoveSprinting = sprint;
-            m_FootDesiredYaw = targetYaw;
-            m_FootDesiredPitch = 90f;
-            m_SnapFootYaw = false;
-
-            // Only fall back to manual transform displacement when native CharacterController simulation is inactive
-            if (Player.movement == null || Player.movement.controller == null || !Player.movement.controller.enabled)
-            {
-                Vector3 nextPos = transform.position + normalizedDir * (effectiveSpeed * Time.deltaTime);
-                if (float.IsNaN(m_CachedFootGroundY) || (Time.frameCount & 3) == 0)
-                {
-                    Transform ignoreVeh = SpawnedVehicle != null ? SpawnedVehicle.transform : null;
-                    m_CachedFootGroundY = RoadNetworkService.SampleRoadGroundY(nextPos, nextPos.y + 3.0f, 16f, ignoreVeh);
-                }
-                nextPos.y = m_CachedFootGroundY;
-                transform.position = nextPos;
-            }
+            Transform ignoreVeh = SpawnedVehicle != null ? SpawnedVehicle.transform : null;
+            BotFootLocomotion.UpdateMoveIntent(Player, m_FootState, destination, effectiveSpeed, sprint, ignoreVeh);
         }
 
         private void AimAt(Vector3 targetPoint)
         {
-            var lookOrigin = transform.position + Vector3.up * 1.5f;
-            var dir = targetPoint - lookOrigin;
-            if (dir.sqrMagnitude < 0.001f) return;
-
-            Quaternion q = Quaternion.LookRotation(dir.normalized, Vector3.up);
-            float targetYaw = q.eulerAngles.y;
-            float targetPitch = Mathf.Clamp(90f + Mathf.DeltaAngle(0f, q.eulerAngles.x), 15f, 165f);
-
-            m_CurrentFootYaw = targetYaw;
-            m_FootDesiredYaw = targetYaw;
-            m_FootDesiredPitch = targetPitch;
-            m_SnapFootYaw = true;
-
-            transform.rotation = Quaternion.Euler(0f, targetYaw, 0f);
-            ReflectionHelper.SetLook(Player.look, targetYaw, targetPitch);
+            if (IsAnimalBot)
+            {
+                BotAnimalEngine.AimAnimalAt(Animal, m_AnimalMoveState, targetPoint);
+                return;
+            }
+            BotFootLocomotion.AimAt(Player, m_FootState, targetPoint);
         }
 
         private void SetStationaryLookIntent(float yaw, float pitch, bool snapYaw)
         {
-            m_HasFootMoveIntent = false;
-            m_FootMoveSprinting = false;
-            m_FootDesiredYaw = yaw;
-            m_FootDesiredPitch = pitch;
-            m_SnapFootYaw = snapYaw;
-            if (Player != null && Player.movement != null)
+            if (IsAnimalBot)
             {
-                Player.movement.pluginSpeedMultiplier = 1f;
+                BotAnimalEngine.SyncAnimalIdle(Animal, m_AnimalMoveState, yaw, Time.deltaTime);
+                return;
             }
-        }
-
-        private void EnqueueFixedFootPacket()
-        {
-            float now = Time.time;
-            m_CurrentFootYaw = m_SnapFootYaw
-                ? m_FootDesiredYaw
-                : Mathf.MoveTowardsAngle(m_CurrentFootYaw, m_FootDesiredYaw, 540f * Time.fixedDeltaTime);
-            m_SnapFootYaw = false;
-
-            // Unturned walking analog byte: 0x11 idle, 0x12 forward, 0x22 right-forward, 0x02 left-forward
-            byte analog = 0x11;
-            if (m_HasFootMoveIntent)
-            {
-                int strafe = now < m_FootStrafeUntilTime ? m_FootStrafeSign : 0;
-                analog = strafe > 0 ? (byte)0x22 : (strafe < 0 ? (byte)0x02 : (byte)0x12);
-            }
-
-            ushort keys = 0;
-            bool shouldJump = now < m_FootJumpUntilTime;
-            if (shouldJump)
-            {
-                keys |= (m_InputFlags != null && m_InputFlags.Length > 0) ? m_InputFlags[0] : JumpKeyMask;
-            }
-            if (m_HasFootMoveIntent && m_FootMoveSprinting)
-            {
-                keys |= (m_InputFlags != null && m_InputFlags.Length > 5) ? m_InputFlags[5] : SprintKeyMask;
-            }
-
-            ReflectionHelper.SetLook(Player.look, m_CurrentFootYaw, m_FootDesiredPitch);
-
-            var packet = m_WalkPacketRing[m_WalkPacketRingIndex];
-            m_WalkPacketRingIndex = (m_WalkPacketRingIndex + 1) & 3;
-            packet.analog = analog;
-            packet.keys = keys;
-            packet.clientPosition = transform.position;
-            packet.yaw = m_CurrentFootYaw;
-            packet.pitch = m_FootDesiredPitch;
-            packet.clientSimulationFrameNumber = Player.input.simulation;
-            packet.recov = Player.input.recov;
-
-            m_InputQueue.Enqueue(packet);
+            BotFootLocomotion.SetStationaryLookIntent(Player, m_FootState, yaw, pitch, snapYaw);
         }
 
         #endregion
@@ -1841,7 +2017,7 @@ namespace VortixStudios.VortixBots.AI
                         }
 
                         // Drive closer before dismounting
-                        m_HasDriveLookaheadNext = false;
+                        m_DriveState.HasLookaheadNext = false;
                         DriveTowards(vehicle, targetPos, Profile.VehicleSpeed, 1.0f);
                         return;
                     }
@@ -1863,7 +2039,7 @@ namespace VortixStudios.VortixBots.AI
                         }
 
                         // Steer directly into target at high throttle
-                        m_HasDriveLookaheadNext = false;
+                        m_DriveState.HasLookaheadNext = false;
                         DriveTowards(vehicle, targetPos, Profile.VehicleSpeed * 1.25f, 1.0f);
                         return;
                     }
@@ -1878,7 +2054,7 @@ namespace VortixStudios.VortixBots.AI
                         }
                         else
                         {
-                            m_HasDriveLookaheadNext = false;
+                            m_DriveState.HasLookaheadNext = false;
                             var fleeDir = (vehicle.transform.position - targetPos).normalized;
                             DriveTowards(vehicle, vehicle.transform.position + fleeDir * 40f, Profile.VehicleSpeed * 1.35f, 1.0f);
                         }
@@ -1900,14 +2076,14 @@ namespace VortixStudios.VortixBots.AI
                             else
                             {
                                 // Circle around target
-                                m_HasDriveLookaheadNext = false;
+                                m_DriveState.HasLookaheadNext = false;
                                 var orbitPoint = targetPos + (vehicle.transform.position - targetPos).normalized * 22f + vehicle.transform.right * 10f;
                                 DriveTowards(vehicle, orbitPoint, Profile.VehicleSpeed * 0.75f, 1.0f);
                             }
                         }
                         else
                         {
-                            m_HasDriveLookaheadNext = false;
+                            m_DriveState.HasLookaheadNext = false;
                             DriveTowards(vehicle, targetPos, Profile.VehicleSpeed, 1.0f);
                         }
                         return;
@@ -1941,7 +2117,7 @@ namespace VortixStudios.VortixBots.AI
             }
             else
             {
-                m_HasDriveLookaheadNext = false;
+                m_DriveState.HasLookaheadNext = false;
                 // If in a zone, cruise around center
                 var center = SpawnZone != null ? SpawnZone.Center.ToVector3() : SpawnPosition;
                 var distToCenterSqr = (vehicle.transform.position - center).sqrMagnitude;
@@ -1989,12 +2165,12 @@ namespace VortixStudios.VortixBots.AI
                     m_TargetDestination = wpPos;
                     if (hasNext)
                     {
-                        m_DriveLookaheadNext = PatrolPath.Waypoints[m_CurrentWaypointIndex + 1].ToVector3();
-                        m_HasDriveLookaheadNext = true;
+                        m_DriveState.LookaheadNextPoint = PatrolPath.Waypoints[m_CurrentWaypointIndex + 1].ToVector3();
+                        m_DriveState.HasLookaheadNext = true;
                     }
                     else
                     {
-                        m_HasDriveLookaheadNext = false;
+                        m_DriveState.HasLookaheadNext = false;
                     }
                     return;
                 }
@@ -2077,7 +2253,7 @@ namespace VortixStudios.VortixBots.AI
 
                 ReflectionHelper.SyncServerVehicleTransformAndState(vehicle, hop, rot);
                 m_InputQueue?.Clear();
-                m_NextInputPacketTime = 0f;
+                m_DriveState.NextInputTime = 0f;
 
                 if (m_CurrentWaypointIndex + 1 < PatrolPath.Waypoints.Count)
                 {
@@ -2090,148 +2266,9 @@ namespace VortixStudios.VortixBots.AI
         private void DriveTowards(InteractableVehicle vehicle, Vector3 destination, float speed, float throttle)
         {
             m_DriveDest = destination;
-            if (m_HasDriveLookaheadNext)
-            {
-                Vector3 toWp = destination - vehicle.transform.position;
-                toWp.y = 0f;
-                if (toWp.sqrMagnitude < 7.5f * 7.5f)
-                {
-                    m_DriveDest = Vector3.Lerp(destination, m_DriveLookaheadNext, 0.55f);
-                }
-            }
             m_DriveSpeed = GetRegulatedSpeed(speed, true);
             m_DriveThrottle = throttle;
             m_HasDriveCommand = true;
-        }
-
-        private void DriveVehicleStep(InteractableVehicle vehicle, Vector3 curPos, Vector3 destination, float speed, float throttle, float dt)
-        {
-            if (vehicle == null || Player == null) return;
-
-            Vector3 toDest = destination - curPos;
-            toDest.y = 0f;
-            float distSq = toDest.sqrMagnitude;
-            if (distSq < 0.25f)
-            {
-                ParkVehicleStill(vehicle);
-                return;
-            }
-
-            Vector3 targetDir = toDest.normalized;
-            Vector3 curFwd = vehicle.transform.forward;
-            curFwd.y = 0f;
-            if (curFwd.sqrMagnitude < 0.001f) curFwd = Vector3.forward;
-            curFwd.Normalize();
-
-            targetDir = ApplyObstacleSteerNudge(vehicle, curPos, curFwd, targetDir);
-
-            float signedAngle = Vector3.SignedAngle(curFwd, targetDir, Vector3.up);
-            float absAngle = Mathf.Abs(signedAngle);
-            float steerInput = Mathf.Clamp(signedAngle / 32f, -1f, 1f);
-
-            float effectiveSpeed = speed;
-            if (absAngle > 55f) effectiveSpeed *= 0.45f;
-            else if (absAngle > 25f) effectiveSpeed *= 0.68f;
-
-            // Respect Unturned's server-side horizontal delta check (asset.sqrDelta) so simulate() never triggers recov snapbacks
-            float maxHorizStep = vehicle.asset != null && vehicle.asset.sqrDelta > 0.05f
-                ? Mathf.Sqrt(vehicle.asset.sqrDelta) * 0.90f
-                : 1.4f;
-            float horizStep = Mathf.Min(Mathf.Max(0.5f, effectiveSpeed) * dt, maxHorizStep);
-            float packetSpeed = horizStep / dt;
-
-            float maxYawTurn = (absAngle > 45f ? 110f : 82f) * dt;
-            Vector3 nextFlatFwd = Vector3.RotateTowards(curFwd, targetDir, maxYawTurn * Mathf.Deg2Rad, 0f);
-            nextFlatFwd.y = 0f;
-            if (nextFlatFwd.sqrMagnitude < 0.001f) nextFlatFwd = targetDir;
-            nextFlatFwd.Normalize();
-
-            Vector3 nextPos = curPos + nextFlatFwd * horizStep;
-
-            SampleDriveGroundSurface(vehicle, nextPos, curPos.y, out float groundY, out Vector3 surfaceNormal);
-            float desiredChassisY = groundY + ChassisGroundOffset;
-
-            float maxStepUp = (vehicle.asset != null && vehicle.asset.validSpeedUp > 0.1f ? vehicle.asset.validSpeedUp : 12.5f) * dt * 0.88f;
-            float maxStepDown = (vehicle.asset != null && vehicle.asset.validSpeedDown > 0.1f ? vehicle.asset.validSpeedDown : 25f) * dt * 0.88f;
-            nextPos.y = Mathf.Clamp(desiredChassisY, curPos.y - maxStepDown, curPos.y + maxStepUp);
-            m_LastVehicleGroundY = nextPos.y;
-
-            Vector3 clampedNormal = Vector3.RotateTowards(Vector3.up, surfaceNormal, 26f * Mathf.Deg2Rad, 0f);
-            Vector3 smoothUp = Vector3.Slerp(vehicle.transform.up, clampedNormal, Mathf.Clamp01(7.5f * dt)).normalized;
-            Vector3 alignedFwd = Vector3.ProjectOnPlane(nextFlatFwd, smoothUp);
-            if (alignedFwd.sqrMagnitude < 0.001f) alignedFwd = nextFlatFwd;
-            Quaternion nextRot = Quaternion.LookRotation(alignedFwd.normalized, smoothUp);
-
-            SendVehicleInputPacket(vehicle, nextPos, nextRot, packetSpeed, steerInput, throttle, forceImmediate: true);
-        }
-
-        private static Vector3 ApplyObstacleSteerNudge(InteractableVehicle vehicle, Vector3 curPos, Vector3 curFwd, Vector3 desiredDir)
-        {
-            int mask = RayMasks.BLOCK_VEHICLE | RayMasks.RESOURCE;
-            Vector3 origin = curPos + curFwd * 1.4f + Vector3.up * 1.25f;
-            int hits = Physics.SphereCastNonAlloc(origin, 0.9f, desiredDir, s_ObstacleHitBuffer, 6.5f, mask, QueryTriggerInteraction.Ignore);
-
-            float closestDist = float.MaxValue;
-            RaycastHit closestHit = default;
-            for (int i = 0; i < hits; i++)
-            {
-                RaycastHit h = s_ObstacleHitBuffer[i];
-                if (h.collider == null || h.transform.IsChildOf(vehicle.transform)) continue;
-                if (h.normal.y > 0.55f) continue; // Driveable ramp/slope, not a barrier
-                if (h.distance < closestDist)
-                {
-                    closestDist = h.distance;
-                    closestHit = h;
-                }
-            }
-
-            if (closestDist >= float.MaxValue) return desiredDir;
-
-            Vector3 toHit = closestHit.point - curPos;
-            toHit.y = 0f;
-            float side = Vector3.Cross(desiredDir, toHit).y >= 0f ? -1f : 1f;
-            Vector3 deflected = Quaternion.AngleAxis(side * 38f, Vector3.up) * desiredDir;
-            deflected.y = 0f;
-            return deflected.sqrMagnitude > 0.001f ? deflected.normalized : desiredDir;
-        }
-
-        private static void SampleDriveGroundSurface(InteractableVehicle vehicle, Vector3 nextPos, float referenceY, out float surfaceY, out Vector3 surfaceNormal)
-        {
-            float topY = referenceY + 1.65f;
-            int hits = Physics.RaycastNonAlloc(
-                new Vector3(nextPos.x, topY, nextPos.z),
-                Vector3.down,
-                s_DriveGroundHitBuffer,
-                7.5f,
-                RayMasks.BLOCK_VEHICLE,
-                QueryTriggerInteraction.Ignore);
-
-            float bestY = float.MinValue;
-            Vector3 bestNormal = Vector3.up;
-            for (int i = 0; i < hits; i++)
-            {
-                RaycastHit h = s_DriveGroundHitBuffer[i];
-                if (h.collider == null || h.transform.IsChildOf(vehicle.transform)) continue;
-                if (h.normal.y < 0.35f) continue;
-                if (h.point.y > bestY)
-                {
-                    bestY = h.point.y;
-                    bestNormal = h.normal;
-                }
-            }
-
-            if (bestY > float.MinValue)
-            {
-                surfaceY = bestY;
-                surfaceNormal = bestNormal.normalized;
-                return;
-            }
-
-            float terrainY = LevelGround.getHeight(nextPos);
-            surfaceY = terrainY > -500f ? terrainY : referenceY;
-            surfaceNormal = LevelGround.getNormal(nextPos);
-            if (surfaceNormal.sqrMagnitude < 0.01f) surfaceNormal = Vector3.up;
-            else surfaceNormal.Normalize();
         }
 
         private void ParkVehicleStill(InteractableVehicle vehicle)
@@ -2241,7 +2278,7 @@ namespace VortixStudios.VortixBots.AI
             {
                 m_NextParkedPacketTime = Time.time + 1.5f;
                 Vector3 pos = ReflectionHelper.GetVehicleRealPosition(vehicle);
-                SendVehicleInputPacket(vehicle, pos, vehicle.transform.rotation, 0f, 0f, 0f, forceImmediate: true);
+                BotVehicleKinematics.SendVehicleInputPacket(Player, m_InputQueue, m_DriveState, vehicle, pos, vehicle.transform.rotation, 0f, 0f, 0f, forceImmediate: true);
             }
         }
 
@@ -2249,13 +2286,7 @@ namespace VortixStudios.VortixBots.AI
         {
             m_HasDriveCommand = false;
             if (vehicle == null || Player == null) return;
-            Vector3 pos = ReflectionHelper.GetVehicleRealPosition(vehicle);
-            Quaternion rot = vehicle.transform.rotation;
-            vehicle.tellState(pos, rot, 0f, 0f, 0f, 0f);
-            vehicle.MarkForReplicationUpdate();
-            m_InputQueue?.Clear();
-            m_NextInputPacketTime = 0f;
-            SendVehicleInputPacket(vehicle, pos, rot, 0f, 0f, 0f, forceImmediate: true);
+            BotVehicleKinematics.StopDrivingImmediately(Player, m_InputQueue, m_DriveState, vehicle);
         }
 
         private void UpdateVehicleTurretGunner(InteractableVehicle vehicle, Passenger passenger)
@@ -2439,30 +2470,21 @@ namespace VortixStudios.VortixBots.AI
         private void ResetFootStateForDismount(InteractableVehicle exitedVehicle = null, int seatIndex = 0)
         {
             m_InputQueue?.Clear();
-            m_NextInputPacketTime = 0f;
-            m_CachedFootGroundY = float.NaN;
-            m_HasFootMoveIntent = false;
-            m_FootMoveSprinting = false;
-            m_FootJumpUntilTime = 0f;
-            m_FootStrafeUntilTime = 0f;
+            m_DriveState.NextInputTime = 0f;
+            m_FootState.ResetForDismount(transform.position, Time.time);
 
             if (Player == null || m_IsDead) return;
             if (Player.movement != null) Player.movement.pluginSpeedMultiplier = 1f;
 
-            if (exitedVehicle != null && Player.movement != null && Player.movement.getVehicle() == null)
+            if (exitedVehicle != null && Player.movement != null && Player.movement.getVehicle() == null &&
+                BotVehicleKinematics.NeedsDismountRelocation(transform.position, exitedVehicle))
             {
-                float dx = transform.position.x - exitedVehicle.transform.position.x;
-                float dz = transform.position.z - exitedVehicle.transform.position.z;
-                float horizSq = dx * dx + dz * dz;
-                if (horizSq < 3.24f || horizSq > 144f)
-                {
-                    GetPerimeterDismountPose(exitedVehicle, seatIndex, out Vector3 safePos, out float safeYaw);
-                    Player.teleportToLocationUnsafe(safePos, safeYaw);
-                }
+                BotVehicleKinematics.GetPerimeterDismountPose(exitedVehicle, seatIndex, out Vector3 safePos, out float safeYaw);
+                Player.teleportToLocationUnsafe(safePos, safeYaw);
             }
 
-            m_LastFootProgressPos = transform.position;
-            m_LastFootProgressCheckTime = Time.time;
+            m_FootState.LastFootProgressPos = transform.position;
+            m_FootState.LastFootProgressCheckTime = Time.time;
 
             SetStanceIfNeeded(EPlayerStance.STAND);
             if (ReflectionHelper.ResolveEffectiveVehicle(Player, SpawnedVehicle) == null)
@@ -2473,57 +2495,7 @@ namespace VortixStudios.VortixBots.AI
 
         public static void GetPerimeterDismountPose(InteractableVehicle vehicle, int slotIndex, out Vector3 worldPos, out float yaw)
         {
-            if (vehicle == null)
-            {
-                worldPos = Vector3.zero;
-                yaw = 0f;
-                return;
-            }
-
-            Vector3 vehPos = vehicle.transform.position;
-            Vector3 fwd = vehicle.transform.forward;
-            fwd.y = 0f;
-            if (fwd.sqrMagnitude < 0.001f) fwd = Vector3.forward;
-            fwd.Normalize();
-            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
-
-            int startIdx = (slotIndex > 0 ? slotIndex - 1 : 0) % s_PerimeterOffsets.Length;
-            Vector3 fallbackPos = vehPos;
-            float fallbackYaw = 0f;
-            bool haveFallback = false;
-
-            for (int step = 0; step < s_PerimeterOffsets.Length; step++)
-            {
-                Vector2 offset = s_PerimeterOffsets[(startIdx + step) % s_PerimeterOffsets.Length];
-                Vector3 cand = vehPos + right * offset.x + fwd * offset.y;
-                cand.y = RoadNetworkService.SampleRoadGroundY(cand, vehPos.y + 4.0f, 16f, vehicle.transform);
-
-                Vector3 outDir = cand - vehPos;
-                outDir.y = 0f;
-                Vector3 facing = outDir.sqrMagnitude > 0.01f ? outDir.normalized : fwd;
-                float candYaw = (Mathf.Atan2(facing.x, facing.z) * Mathf.Rad2Deg + 360f) % 360f;
-
-                if (!haveFallback)
-                {
-                    fallbackPos = cand;
-                    fallbackYaw = candYaw;
-                    haveFallback = true;
-                }
-
-                bool clear;
-                try { clear = PlayerStance.hasTeleportClearanceAtPosition(cand); }
-                catch { clear = true; }
-
-                if (clear)
-                {
-                    fallbackPos = cand;
-                    fallbackYaw = candYaw;
-                    break;
-                }
-            }
-
-            worldPos = fallbackPos;
-            yaw = fallbackYaw;
+            BotVehicleKinematics.GetPerimeterDismountPose(vehicle, slotIndex, out worldPos, out yaw);
         }
 
         public static void BailAllBotsFromVehicle(InteractableVehicle vehicle)
@@ -2551,38 +2523,6 @@ namespace VortixStudios.VortixBots.AI
                         bot.BailFromVehicle();
                     }
                 }
-            }
-        }
-
-        private void SendVehicleInputPacket(InteractableVehicle vehicle, Vector3 pos, Quaternion rot, float speed, float steer, float throttle, bool forceImmediate = false)
-        {
-            if (Player.input == null) return;
-
-            if (!forceImmediate && Time.time < m_NextInputPacketTime) return;
-            m_NextInputPacketTime = Time.time + 0.02f;
-
-            var packet = new DrivingPlayerInputPacket(vehicle)
-            {
-                position = pos,
-                rotation = rot,
-                speed = speed,
-                forwardVelocity = speed,
-                steeringInput = steer,
-                velocityInput = throttle,
-                clientSimulationFrameNumber = m_SimulationFrame++,
-                yaw = rot.eulerAngles.y,
-                pitch = 90f,
-                recov = Player.input.recov
-            };
-
-            if (m_InputQueue != null)
-            {
-                if (m_InputQueue.Count > 6) m_InputQueue.Clear();
-                m_InputQueue.Enqueue(packet);
-            }
-            else
-            {
-                ReflectionHelper.EnqueueServerInputPacket(Player.input, packet);
             }
         }
 
@@ -2732,7 +2672,7 @@ namespace VortixStudios.VortixBots.AI
 
                 case MissionStageType.Despawn:
                 {
-                    manager?.DespawnBot(Player.channel.owner.playerID.steamID.m_SteamID);
+                    manager?.DespawnBot(BotId != 0UL ? BotId : (Player != null && Player.channel != null && Player.channel.owner != null && !(Player.channel.owner.playerID is null) ? Player.channel.owner.playerID.steamID.m_SteamID : 0UL));
                     break;
                 }
             }
@@ -3053,7 +2993,7 @@ namespace VortixStudios.VortixBots.AI
             for (int i = 0; i < SquadMembers.Count; i++)
             {
                 var candidate = SquadMembers[i];
-                if (candidate != null && !candidate.m_IsDead && candidate.Player != null && !candidate.Player.life.isDead)
+                if (candidate != null && candidate.IsEntityAlive)
                 {
                     newLeader = candidate;
                     break;
@@ -3077,6 +3017,18 @@ namespace VortixStudios.VortixBots.AI
                     {
                         newLeader.AddSquadMember(m);
                     }
+                }
+
+                // Recover squad driver seat if the previous leader was driving and newLeader is riding as a passenger
+                InteractableVehicle sharedVeh = ReflectionHelper.ResolveEffectiveVehicle(newLeader.Player, newLeader.SpawnedVehicle);
+                if (sharedVeh != null && !sharedVeh.isDead && !sharedVeh.isExploded &&
+                    sharedVeh.passengers != null && sharedVeh.passengers.Length > 0 &&
+                    (sharedVeh.passengers[0] == null || sharedVeh.passengers[0].player == null) &&
+                    newLeader.Player != null && newLeader.Player.channel != null && newLeader.Player.channel.owner != null &&
+                    !(newLeader.Player.channel.owner.playerID is null))
+                {
+                    VehicleManager.forceRemovePlayer(sharedVeh, newLeader.Player.channel.owner.playerID.steamID);
+                    BotEquipmentHelper.TrySafeBoardVehicle(newLeader.Player, sharedVeh);
                 }
             }
 
@@ -3162,42 +3114,48 @@ namespace VortixStudios.VortixBots.AI
         private bool HandleSquadMemberUpdate()
         {
             // 1. Check if Squad Leader is dead or missing
-            if (SquadLeader == null || SquadLeader.m_IsDead || SquadLeader.Player == null || SquadLeader.Player.life.isDead)
+            if (SquadLeader == null || !SquadLeader.IsEntityAlive)
             {
                 PromoteNextSquadLeader();
                 return false;
             }
 
             // 2. Check if Leader is in a vehicle
-            var leaderVeh = ReflectionHelper.ResolveEffectiveVehicle(SquadLeader.Player, SquadLeader.SpawnedVehicle);
-            var myVeh = ReflectionHelper.ResolveEffectiveVehicle(Player, SpawnedVehicle);
-
-            if (leaderVeh != null && myVeh == null)
+            if (!IsAnimalBot && !SquadLeader.IsAnimalBot)
             {
-                float distToVehSqr = (transform.position - leaderVeh.transform.position).sqrMagnitude;
-                if (distToVehSqr <= 36f)
-                {
-                    if (BotEquipmentHelper.TrySafeBoardVehicle(Player, leaderVeh))
-                    {
-                        return true;
-                    }
+                var leaderVeh = ReflectionHelper.ResolveEffectiveVehicle(SquadLeader.Player, SquadLeader.SpawnedVehicle);
+                var myVeh = ReflectionHelper.ResolveEffectiveVehicle(Player, SpawnedVehicle);
 
-                    // Vehicle full or unavailable: allow combat if engaged, otherwise stand ready nearby.
-                    if (TargetPlayer != null || TargetZombie != null)
-                    {
-                        return false;
-                    }
-                }
-                else
+                if (leaderVeh != null && myVeh == null)
                 {
-                    SetStanceIfNeeded(EPlayerStance.SPRINT);
-                    MoveTowards(leaderVeh.transform.position, Profile.RunSpeed * 1.3f, true);
+                    float distToVehSqr = (transform.position - leaderVeh.transform.position).sqrMagnitude;
+                    if (distToVehSqr <= 36f)
+                    {
+                        if (BotEquipmentHelper.TrySafeBoardVehicle(Player, leaderVeh))
+                        {
+                            m_FootState.HasFootMoveIntent = false;
+                            return true;
+                        }
+
+                        SetStationaryLookIntent(Player.look != null ? Player.look.yaw : m_FootState.CurrentFootYaw, 90f, snapYaw: false);
+
+                        // Vehicle full or unavailable: allow combat if engaged, otherwise stand ready nearby.
+                        if (TargetPlayer != null || TargetZombie != null)
+                        {
+                            return false;
+                        }
+                    }
+                    else
+                    {
+                        SetStanceIfNeeded(EPlayerStance.SPRINT);
+                        MoveTowards(leaderVeh.transform.position, Profile.RunSpeed * 1.3f, true);
+                    }
+                    return true;
                 }
-                return true;
-            }
-            else if (leaderVeh == null && myVeh != null)
-            {
-                BailFromVehicle();
+                else if (leaderVeh == null && myVeh != null)
+                {
+                    BailFromVehicle();
+                }
             }
 
             // 3. Squad Target Sharing:
@@ -3240,7 +3198,7 @@ namespace VortixStudios.VortixBots.AI
             toSlot.y = 0;
             float distToSlotSqr = toSlot.sqrMagnitude;
 
-            var leaderStance = SquadLeader.Player.stance != null
+            var leaderStance = SquadLeader.Player != null && SquadLeader.Player.stance != null
                 ? SquadLeader.Player.stance.stance
                 : EPlayerStance.STAND;
 
@@ -3266,7 +3224,8 @@ namespace VortixStudios.VortixBots.AI
             {
                 SetStanceIfNeeded(leaderStance);
                 AimAt(transform.position + SquadLeader.transform.forward * 15f);
-                SetStationaryLookIntent(Player.look != null ? Player.look.yaw : m_CurrentFootYaw, 90f, snapYaw: false);
+                float statYaw = Player != null && Player.look != null ? Player.look.yaw : m_AnimalMoveState.CurrentYaw;
+                SetStationaryLookIntent(statYaw, 90f, snapYaw: false);
             }
 
             return true;
@@ -3278,15 +3237,15 @@ namespace VortixStudios.VortixBots.AI
 
             // Find an injured squad member or leader within 12 meters
             BotAIController patient = null;
-            byte lowestHealth = 80;
+            float lowestHealth = 80f;
 
-            if (SquadLeader != null && SquadLeader.Player != null && !SquadLeader.m_IsDead && SquadLeader.Player.life.health < lowestHealth)
+            if (SquadLeader != null && SquadLeader.IsEntityAlive && SquadLeader.HealthPercent < lowestHealth)
             {
                 float distSqr = (SquadLeader.transform.position - transform.position).sqrMagnitude;
                 if (distSqr <= 144f) // 12m
                 {
                     patient = SquadLeader;
-                    lowestHealth = SquadLeader.Player.life.health;
+                    lowestHealth = SquadLeader.HealthPercent;
                 }
             }
 
@@ -3294,22 +3253,25 @@ namespace VortixStudios.VortixBots.AI
             for (int i = 0; i < squadList.Count; i++)
             {
                 var m = squadList[i];
-                if (m != null && m != this && m.Player != null && !m.m_IsDead && m.Player.life.health < lowestHealth)
+                if (m != null && m != this && m.IsEntityAlive && m.HealthPercent < lowestHealth)
                 {
                     float distSqr = (m.transform.position - transform.position).sqrMagnitude;
                     if (distSqr <= 144f)
                     {
                         patient = m;
-                        lowestHealth = m.Player.life.health;
+                        lowestHealth = m.HealthPercent;
                     }
                 }
             }
 
-            if (patient != null && patient.Player != null)
+            if (patient != null && patient.IsEntityAlive)
             {
                 m_NextHealTime = Time.time + RoleDefinition.HealCooldownSeconds;
                 patient.HealBot(RoleDefinition.HealAmount);
-                Player.animator.sendGesture(EPlayerGesture.POINT, true);
+                if (Player != null && Player.animator != null)
+                {
+                    Player.animator.sendGesture(EPlayerGesture.POINT, true);
+                }
 #pragma warning disable CS0612, CS0618
                 EffectManager.sendEffect(11, 24f, patient.transform.position);
 #pragma warning restore CS0612, CS0618

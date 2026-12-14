@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("VortixBots.OpenMod")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Release")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+bc0cb183677e56cc677be90bf96922e201ea5342")]
 [assembly: System.Reflection.AssemblyProductAttribute("VortixBots.OpenMod")]
 [assembly: System.Reflection.AssemblyTitleAttribute("VortixBots.OpenMod")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

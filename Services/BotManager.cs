@@ -6,22 +6,24 @@ using Logger = VortixStudios.VortixBots.Helpers.PluginLogger;
 using SDG.Unturned;
 using Steamworks;
 using UnityEngine;
+using VortixStudios.VortixBotCore;
 using VortixStudios.VortixBots.AI;
 using VortixStudios.VortixBots.Helpers;
 using VortixStudios.VortixBots.Models;
 using VortixStudios.VortixBots.Network;
+using VortixStudios.VortixBots.Patches;
 
 namespace VortixStudios.VortixBots.Services
 {
     public class BotManager
     {
         private readonly Dictionary<ulong, BotAIController> m_ActiveBots = new Dictionary<ulong, BotAIController>();
+        private readonly Dictionary<Animal, BotAIController> m_AnimalBots = new Dictionary<Animal, BotAIController>();
         private readonly HashSet<ulong> m_ManagedBotIds = new HashSet<ulong>();
         private readonly HashSet<ulong> m_PendingDismissIds = new HashSet<ulong>();
         private readonly Dictionary<string, List<float>> m_ZoneRespawnQueue = new Dictionary<string, List<float>>(StringComparer.OrdinalIgnoreCase);
         private ulong m_BotSteamIdCounter = 76561199000000000UL;
-        private bool m_HasCapturedBaseMaxPlayers;
-        private byte m_BaseMaxPlayers;
+        private readonly BotSlotHeadroom m_SlotHeadroom = new BotSlotHeadroom();
         private Coroutine m_KeepaliveCoroutine;
         private Coroutine m_ZoneMonitorCoroutine;
         private Coroutine m_PersistentLoaderCoroutine;
@@ -44,10 +46,7 @@ namespace VortixStudios.VortixBots.Services
             m_BotSteamIdCounter = ConfigManager.Settings.BotSteamIdStart;
 
             m_KeepaliveCoroutine = VortixBotsPlugin.Instance.StartCoroutine(KeepaliveRoutine());
-            if (ConfigManager.Settings.EnableAutomaticZones)
-            {
-                m_ZoneMonitorCoroutine = VortixBotsPlugin.Instance.StartCoroutine(ZoneMonitorRoutine());
-            }
+            m_ZoneMonitorCoroutine = VortixBotsPlugin.Instance.StartCoroutine(ZoneMonitorRoutine());
 
             m_RoadInitCoroutine = VortixBotsPlugin.Instance.StartCoroutine(RoadNetwork.InitializeForLoadedLevelCoroutine(ConfigManager.Settings));
 
@@ -55,6 +54,8 @@ namespace VortixStudios.VortixBots.Services
             DamageTool.onPlayerAllowedToDamagePlayer += OnPlayerAllowedToDamagePlayer;
             DamageTool.damagePlayerRequested -= OnDamagePlayerRequested;
             DamageTool.damagePlayerRequested += OnDamagePlayerRequested;
+            DamageTool.damageAnimalRequested -= OnDamageAnimalRequested;
+            DamageTool.damageAnimalRequested += OnDamageAnimalRequested;
             PlayerLife.OnPreDeath -= OnPrePlayerDeath;
             PlayerLife.OnPreDeath += OnPrePlayerDeath;
             PlayerLife.onPlayerDied -= OnHumanPlayerDied;
@@ -63,6 +64,8 @@ namespace VortixStudios.VortixBots.Services
             VehicleManager.onDamageVehicleRequested += OnVehicleDamageRequested;
             VehicleManager.onDamageTireRequested -= OnTireDamageRequested;
             VehicleManager.onDamageTireRequested += OnTireDamageRequested;
+            VehicleManager.onEnterVehicleRequested -= OnEnterVehicleRequested;
+            VehicleManager.onEnterVehicleRequested += OnEnterVehicleRequested;
 
             // Load and restore persistent bots across restarts
             m_PersistentLoaderCoroutine = VortixBotsPlugin.Instance.StartCoroutine(InitializePersistentBotsRoutine());
@@ -74,10 +77,12 @@ namespace VortixStudios.VortixBots.Services
         {
             DamageTool.onPlayerAllowedToDamagePlayer -= OnPlayerAllowedToDamagePlayer;
             DamageTool.damagePlayerRequested -= OnDamagePlayerRequested;
+            DamageTool.damageAnimalRequested -= OnDamageAnimalRequested;
             PlayerLife.OnPreDeath -= OnPrePlayerDeath;
             PlayerLife.onPlayerDied -= OnHumanPlayerDied;
             VehicleManager.onDamageVehicleRequested -= OnVehicleDamageRequested;
             VehicleManager.onDamageTireRequested -= OnTireDamageRequested;
+            VehicleManager.onEnterVehicleRequested -= OnEnterVehicleRequested;
 
             var plugin = VortixBotsPlugin.Instance;
             if (plugin != null)
@@ -93,6 +98,7 @@ namespace VortixStudios.VortixBots.Services
             DespawnAllBots();
             TransientVehicles?.DestroyAllActiveOnShutdown(ConfigManager?.Settings?.AutoCleanupBotVehicles ?? true);
             m_ActiveBots.Clear();
+            m_AnimalBots.Clear();
             m_ManagedBotIds.Clear();
             m_PendingDismissIds.Clear();
             m_ZoneRespawnQueue.Clear();
@@ -132,20 +138,7 @@ namespace VortixStudios.VortixBots.Services
                 bot.RebindConfigReferences(newProfile, newPath, newZone, newPersist);
             }
 
-            // Reconcile automatic zone coroutine state
-            var plugin = VortixBotsPlugin.Instance;
-            if (ConfigManager.Settings.EnableAutomaticZones)
-            {
-                if (m_ZoneMonitorCoroutine == null && plugin != null)
-                {
-                    m_ZoneMonitorCoroutine = plugin.StartCoroutine(ZoneMonitorRoutine());
-                }
-            }
-            else if (m_ZoneMonitorCoroutine != null && plugin != null)
-            {
-                plugin.StopCoroutine(m_ZoneMonitorCoroutine);
-                m_ZoneMonitorCoroutine = null;
-            }
+            m_ZoneRespawnQueue.Clear();
 
             if (Mathf.Abs(ConfigManager.Settings.RoadSampleStepMeters - prevRoadStep) > 0.1f ||
                 Mathf.Abs(ConfigManager.Settings.InterRoadSnapMeters - prevInterSnap) > 0.1f)
@@ -203,6 +196,12 @@ namespace VortixStudios.VortixBots.Services
             }
             ulong steamId = player.channel.owner.playerID.steamID.m_SteamID;
             return steamId != 0UL && m_ActiveBots.TryGetValue(steamId, out bot) && bot != null;
+        }
+
+        public bool TryGetBot(Animal animal, out BotAIController bot)
+        {
+            bot = null;
+            return animal != null && m_AnimalBots.TryGetValue(animal, out bot) && bot != null;
         }
 
         public void RegisterTransientVehicle(InteractableVehicle vehicle, string tag)
@@ -351,23 +350,29 @@ namespace VortixStudios.VortixBots.Services
             }
         }
 
-        public BotAIController SpawnBot(string profileName, Vector3 position, BotType? overrideType = null, string patrolPathName = null, BotSpawnZone zone = null, bool makePersistent = false, bool? oneLife = null, float? customRespawnSeconds = null, ushort vehicleId = 0, SquadRoleDefinition roleDef = null, SquadRole role = SquadRole.None)
+        public BotAIController SpawnBot(string profileName, Vector3 position, BotType? overrideType = null, string patrolPathName = null, BotSpawnZone zone = null, bool makePersistent = false, bool? oneLife = null, float? customRespawnSeconds = null, ushort vehicleId = 0, SquadRoleDefinition roleDef = null, SquadRole role = SquadRole.None, BotEntityType? overrideEntityType = null, ushort overrideAnimalId = 0)
         {
             var profile = GetProfile(profileName) ?? new BotProfile { Name = profileName };
             var botType = overrideType ?? profile.DefaultType;
             ushort effectiveVehicleId = vehicleId > 0 ? vehicleId : profile.VehicleId;
+            BotEntityType effectiveEntityType = effectiveVehicleId > 0
+                ? BotEntityType.Player
+                : (overrideEntityType ?? profile.EntityType ?? (ConfigManager?.Settings?.DefaultEntityType ?? BotEntityType.Player));
+            ushort effectiveAnimalId = effectiveEntityType == BotEntityType.Animal
+                ? (overrideAnimalId > 0 ? overrideAnimalId : (profile.AnimalId > 0 ? profile.AnimalId : (ConfigManager?.Settings?.DefaultAnimalId ?? 3)))
+                : (ushort)0;
 
             PersistentBotData persistentData = null;
             if (makePersistent && zone == null)
             {
                 bool isOneLife = oneLife ?? (profile.OneLife || ConfigManager.Settings.DefaultBotsOneLife);
                 float respawnSeconds = customRespawnSeconds ?? (profile.RespawnIntervalSeconds > 0 ? profile.RespawnIntervalSeconds : ConfigManager.Settings.DefaultBotRespawnSeconds);
-                persistentData = new PersistentBotData(profile.Name, botType, new SerializableVector3(position), patrolPathName, respawnSeconds, isOneLife, effectiveVehicleId);
+                persistentData = new PersistentBotData(profile.Name, botType, new SerializableVector3(position), patrolPathName, respawnSeconds, isOneLife, effectiveVehicleId, effectiveEntityType, effectiveAnimalId);
                 ConfigManager.PersistentBots.Add(persistentData);
                 ConfigManager.SavePersistentBots();
             }
 
-            return SpawnBotInternal(profile, botType, position, patrolPathName, zone, persistentData, effectiveVehicleId, roleDef, role);
+            return SpawnBotInternal(profile, botType, position, patrolPathName, zone, persistentData, effectiveVehicleId, roleDef, role, effectiveEntityType, effectiveAnimalId);
         }
 
         public List<BotAIController> SpawnFireTeam(string profileName, Vector3 leaderPosition, SquadFormation formation = SquadFormation.Wedge, string patrolPathName = null, BotType? overrideType = null, bool makePersistent = false, float spacing = 3.5f)
@@ -431,13 +436,58 @@ namespace VortixStudios.VortixBots.Services
             return null;
         }
 
-        private BotAIController SpawnBotInternal(BotProfile profile, BotType botType, Vector3 position, string patrolPathName, BotSpawnZone zone, PersistentBotData persistentData, ushort vehicleId = 0, SquadRoleDefinition roleDef = null, SquadRole role = SquadRole.None)
+        private BotAIController SpawnBotInternal(BotProfile profile, BotType botType, Vector3 position, string patrolPathName, BotSpawnZone zone, PersistentBotData persistentData, ushort vehicleId = 0, SquadRoleDefinition roleDef = null, SquadRole role = SquadRole.None, BotEntityType? entityTypeOverride = null, ushort animalIdOverride = 0)
         {
             var path = !string.IsNullOrEmpty(patrolPathName) ? GetPatrolPath(patrolPathName) : null;
             var steamId = GetNextAvailableSteamId();
             var effectiveRole = role != SquadRole.None ? role : (roleDef != null ? roleDef.Role : SquadRole.None);
             var roleTag = effectiveRole != SquadRole.None ? $"_{effectiveRole}" : "";
             var botName = $"{profile.Name}{roleTag}_{steamId.m_SteamID % 1000}";
+
+            ushort requestedVid = vehicleId > 0 ? vehicleId : (persistentData != null && persistentData.VehicleId > 0 ? persistentData.VehicleId : profile.VehicleId);
+            BotEntityType effectiveEntityType = requestedVid > 0
+                ? BotEntityType.Player
+                : (entityTypeOverride ?? profile.EntityType ?? (ConfigManager?.Settings?.DefaultEntityType ?? BotEntityType.Player));
+
+            if (effectiveEntityType == BotEntityType.Animal)
+            {
+                ushort effectiveAnimalId = animalIdOverride > 0
+                    ? animalIdOverride
+                    : (profile.AnimalId > 0 ? profile.AnimalId : (ConfigManager?.Settings?.DefaultAnimalId ?? 3));
+
+                Animal animal = BotAnimalEngine.SpawnOrReuseManagedAnimal(effectiveAnimalId, position, 0f);
+                if (animal != null)
+                {
+                    BotAIController animalAi = animal.GetComponent<BotAIController>();
+                    if (animalAi != null)
+                    {
+                        UnityEngine.Object.Destroy(animalAi);
+                    }
+                    animalAi = animal.gameObject.AddComponent<BotAIController>();
+                    animalAi.InitializeAnimal(steamId.m_SteamID, botName, profile, botType, zone, path, persistentData, roleDef, effectiveRole);
+
+                    if (persistentData != null)
+                    {
+                        persistentData.EntityType = BotEntityType.Animal;
+                        persistentData.AnimalId = effectiveAnimalId;
+                        persistentData.RuntimeSteamId = steamId.m_SteamID;
+                        persistentData.IsAlive = true;
+                        persistentData.DeathTimeUtc = null;
+                        ConfigManager.MarkPersistentBotsDirty();
+                    }
+
+                    m_ActiveBots[steamId.m_SteamID] = animalAi;
+                    m_AnimalBots[animal] = animalAi;
+                    if (BotLogger.ShouldLog)
+                    {
+                        BotLogger.LogSpawn(botName, steamId.m_SteamID, profile.Name, $"{effectiveRole} [Animal:{effectiveAnimalId}]", animal.transform.position);
+                    }
+                    Logger.Log($"Spawned animal bot '{botName}' (AnimalId: {effectiveAnimalId}) [{botType}] at {animal.transform.position} (Persistent: {persistentData != null}).");
+                    return animalAi;
+                }
+
+                Logger.LogWarning($"AnimalId {effectiveAnimalId} could not be resolved for '{botName}'; falling back to Player bot.");
+            }
 
             var playerId = new SteamPlayerID(
                 steamId,
@@ -520,6 +570,7 @@ namespace VortixStudios.VortixBots.Services
             }
 
             m_ManagedBotIds.Add(steamId.m_SteamID);
+            BotLifecycleCoordinator.RegisterBotSteamId(steamId.m_SteamID);
             Provider.pending.Add(pending);
 
             bool suppressJoin = ConfigManager?.Settings?.SuppressBotJoinMessages ?? true;
@@ -530,6 +581,7 @@ namespace VortixStudios.VortixBots.Services
                 CommandWindow.shouldLogJoinLeave = false;
                 savedConnected = Provider.onServerConnected;
                 Provider.onServerConnected = null;
+                BotHarmonyPatches.BeginLogSuppress();
             }
             try
             {
@@ -544,6 +596,7 @@ namespace VortixStudios.VortixBots.Services
             {
                 if (suppressJoin)
                 {
+                    BotHarmonyPatches.EndLogSuppress();
                     Provider.onServerConnected = savedConnected;
                     CommandWindow.shouldLogJoinLeave = prevLogJoinLeave;
                 }
@@ -563,6 +616,7 @@ namespace VortixStudios.VortixBots.Services
             if (steamPlayer == null || steamPlayer.player == null)
             {
                 m_ManagedBotIds.Remove(steamId.m_SteamID);
+                BotLifecycleCoordinator.UnregisterBotSteamId(steamId.m_SteamID);
                 UpdateMaxPlayersCapacity();
                 Logger.LogError($"Failed to spawn bot {botName} (ID: {steamId.m_SteamID}).");
                 return null;
@@ -648,7 +702,7 @@ namespace VortixStudios.VortixBots.Services
 
                 if (BotLogger.ShouldLog)
                 {
-                    var botName = bot.Player != null ? bot.Player.channel.owner.playerID.characterName : $"Bot_{steamId}";
+                    var botName = !string.IsNullOrEmpty(bot.DisplayName) ? bot.DisplayName : (bot.Player != null ? bot.Player.channel.owner.playerID.characterName : $"Bot_{steamId}");
                     BotLogger.LogDespawn(botName, steamId, "Manual / Command Despawn");
                 }
 
@@ -659,12 +713,23 @@ namespace VortixStudios.VortixBots.Services
                     ConfigManager.SavePersistentBots();
                 }
 
+                if (bot.IsAnimalBot)
+                {
+                    if (bot.Animal != null)
+                    {
+                        m_AnimalBots.Remove(bot.Animal);
+                        BotAnimalEngine.ReleaseManagedAnimal(bot.Animal, killIfAlive: true, Vector3.zero);
+                    }
+                    return true;
+                }
+
                 if (bot.Player != null)
                 {
                     bot.BailFromVehicle();
                     DismissBotSilentCore(cSteamId);
                 }
                 m_ManagedBotIds.Remove(steamId);
+                BotLifecycleCoordinator.UnregisterBotSteamId(steamId);
                 m_PendingDismissIds.Remove(steamId);
                 UpdateMaxPlayersCapacity();
                 CleanupTransientVehicleIfUnoccupied(trackedVehicle);
@@ -675,12 +740,14 @@ namespace VortixStudios.VortixBots.Services
             {
                 DismissBotSilentCore(cSteamId);
                 m_ManagedBotIds.Remove(steamId);
+                BotLifecycleCoordinator.UnregisterBotSteamId(steamId);
                 m_PendingDismissIds.Remove(steamId);
                 UpdateMaxPlayersCapacity();
                 return true;
             }
 
             m_ManagedBotIds.Remove(steamId);
+            BotLifecycleCoordinator.UnregisterBotSteamId(steamId);
             m_PendingDismissIds.Remove(steamId);
             return false;
         }
@@ -709,25 +776,37 @@ namespace VortixStudios.VortixBots.Services
             for (int i = 0; i < botIds.Count; i++)
             {
                 ulong id = botIds[i];
-                if (m_ActiveBots.TryGetValue(id, out var bot) && bot.Player != null)
+                if (m_ActiveBots.TryGetValue(id, out var bot))
                 {
-                    bot.BailFromVehicle();
-                    DismissBotSilentCore(new CSteamID(id));
+                    if (bot.IsAnimalBot && bot.Animal != null)
+                    {
+                        m_AnimalBots.Remove(bot.Animal);
+                        BotAnimalEngine.ReleaseManagedAnimal(bot.Animal, killIfAlive: true, Vector3.zero);
+                    }
+                    else if (bot.Player != null)
+                    {
+                        bot.BailFromVehicle();
+                        DismissBotSilentCore(new CSteamID(id));
+                    }
                 }
                 m_ManagedBotIds.Remove(id);
+                BotLifecycleCoordinator.UnregisterBotSteamId(id);
                 m_PendingDismissIds.Remove(id);
             }
             foreach (ulong mid in new List<ulong>(m_ManagedBotIds))
             {
                 DismissBotSilentCore(new CSteamID(mid));
                 m_ManagedBotIds.Remove(mid);
+                BotLifecycleCoordinator.UnregisterBotSteamId(mid);
             }
             foreach (ulong pid in new List<ulong>(m_PendingDismissIds))
             {
                 DismissBotSilentCore(new CSteamID(pid));
                 m_PendingDismissIds.Remove(pid);
+                BotLifecycleCoordinator.UnregisterBotSteamId(pid);
             }
             m_ActiveBots.Clear();
+            m_ZoneRespawnQueue.Clear();
             UpdateMaxPlayersCapacity();
             TransientVehicles?.ClearActiveRuntimeVehicles(ConfigManager?.Settings?.AutoCleanupBotVehicles ?? true);
         }
@@ -829,7 +908,7 @@ namespace VortixStudios.VortixBots.Services
 
             if (respectSafezones &&
                 ((parameters.player.movement != null && parameters.player.movement.isSafe) ||
-                 (instigator?.movement != null && instigator.movement.isSafe)))
+                 (instigator != null && instigator.movement != null && instigator.movement.isSafe)))
             {
                 if (instIsBot || vicIsBot)
                 {
@@ -854,13 +933,12 @@ namespace VortixStudios.VortixBots.Services
 
             if (vicIsBot)
             {
-                parameters.trackKill = false;
-                float armor = parameters.respectArmor ? DamageTool.getPlayerArmor(parameters.limb, parameters.player) : 1f;
-                float globalMult = parameters.applyGlobalArmorMultiplier ? Provider.modeConfigData.Players.Armor_Multiplier : 1f;
-                float baseDamage = parameters.damage * parameters.times * armor * globalMult;
-
                 if (victimBot.Type == BotType.Dummy)
                 {
+                    parameters.trackKill = false;
+                    float armor = parameters.respectArmor ? DamageTool.getPlayerArmor(parameters.limb, parameters.player) : 1f;
+                    float globalMult = parameters.applyGlobalArmorMultiplier ? Provider.modeConfigData.Players.Armor_Multiplier : 1f;
+                    float baseDamage = parameters.damage * parameters.times * armor * globalMult;
                     victimBot.RecordIncomingDamage(instigator, parameters.cause, baseDamage);
                     parameters.respectArmor = false;
                     parameters.applyGlobalArmorMultiplier = false;
@@ -871,54 +949,84 @@ namespace VortixStudios.VortixBots.Services
                     return;
                 }
 
-                victimBot.RecordIncomingDamage(instigator, parameters.cause, baseDamage);
+                float virtualHp = victimBot.VirtualHealth;
+                BotVirtualHealth.ApplyScaledVirtualDamage(
+                    ref parameters,
+                    ref shouldAllow,
+                    ref virtualHp,
+                    victimBot.EffectiveMaxHealth,
+                    out float dealtBaseDamage);
+                victimBot.VirtualHealth = virtualHp;
+                victimBot.RecordIncomingDamage(instigator, parameters.cause, dealtBaseDamage);
+            }
+        }
 
-                if (victimBot.EffectiveMaxHealth > 0f && Mathf.Abs(victimBot.EffectiveMaxHealth - 100f) > 0.5f)
+        private void OnDamageAnimalRequested(ref DamageAnimalParameters parameters, ref bool shouldAllow)
+        {
+            if (parameters.animal == null || !TryGetBot(parameters.animal, out var victimBot))
+            {
+                return;
+            }
+
+            Player attacker = BotAnimalEngine.ResolveDamageInstigatorPlayer(parameters.instigator);
+            if (attacker != null && TryGetBot(attacker, out var attackerBot) && victimBot.IsAlliedWith(attackerBot))
+            {
+                shouldAllow = false;
+                return;
+            }
+
+            var settings = ConfigManager?.Settings;
+            bool respectSafezones = settings?.RespectSafezones ?? true;
+            bool allowPvE = settings?.AllowBotCombatInPvE ?? true;
+
+            if (respectSafezones &&
+                (IsPositionInSafezone(parameters.animal.transform.position) ||
+                 (attacker != null && attacker.movement != null && attacker.movement.isSafe)))
+            {
+                shouldAllow = false;
+                return;
+            }
+
+            if (!shouldAllow)
+            {
+                if (!Provider.isPvP && allowPvE)
                 {
-                    float effectiveDamage = Mathf.FloorToInt(baseDamage);
-                    if (effectiveDamage <= 0f)
-                    {
-                        shouldAllow = false;
-                        return;
-                    }
-
-                    parameters.respectArmor = false;
-                    parameters.applyGlobalArmorMultiplier = false;
-                    parameters.bleedingModifier = DamagePlayerParameters.Bleeding.Never;
-                    parameters.bonesModifier = DamagePlayerParameters.Bones.None;
-
-                    victimBot.VirtualHealth = Mathf.Max(0f, victimBot.VirtualHealth - effectiveDamage);
-                    if (victimBot.VirtualHealth <= 0f)
-                    {
-                        parameters.damage = 255f;
-                        parameters.times = 1f;
-                        return;
-                    }
-
-                    byte targetVanillaHp = (byte)Mathf.Clamp(Mathf.CeilToInt((victimBot.VirtualHealth / victimBot.EffectiveMaxHealth) * 100f), 1, 100);
-                    byte currentHp = parameters.player.life.health;
-                    if (currentHp > targetVanillaHp)
-                    {
-                        parameters.damage = Mathf.Max(1, currentHp - targetVanillaHp);
-                        parameters.times = 1f;
-                    }
-                    else
-                    {
-                        if (currentHp <= 2)
-                        {
-                            byte healAmt = (byte)Mathf.Clamp((targetVanillaHp - currentHp) + 1, 1, 100 - currentHp);
-                            parameters.player.life.askHeal(healAmt, false, false);
-                        }
-                        parameters.damage = 1f;
-                        parameters.times = 1f;
-                    }
+                    shouldAllow = true;
                 }
+                else
+                {
+                    return;
+                }
+            }
+
+            if (victimBot.Type == BotType.Dummy)
+            {
+                float raw = parameters.damage * parameters.times;
+                parameters.applyGlobalArmorMultiplier = false;
+                parameters.damage = 1f;
+                parameters.times = 1f;
+                victimBot.OnAnimalDamaged(attacker, EDeathCause.GUN, raw);
+                return;
+            }
+
+            float virtualHp = victimBot.VirtualHealth;
+            BotAnimalEngine.ApplyScaledAnimalDamage(
+                ref parameters,
+                ref shouldAllow,
+                ref virtualHp,
+                victimBot.EffectiveMaxHealth,
+                out float dealtBaseDamage);
+            victimBot.VirtualHealth = virtualHp;
+
+            if (shouldAllow)
+            {
+                victimBot.OnAnimalDamaged(attacker, EDeathCause.GUN, dealtBaseDamage);
             }
         }
 
         private void OnPrePlayerDeath(PlayerLife sender)
         {
-            if (sender?.player == null || !TryGetBot(sender.player, out var bot)) return;
+            if (sender == null || sender.player == null || !TryGetBot(sender.player, out var bot)) return;
 
             var settings = ConfigManager?.Settings;
             bool canDrop = (settings == null || settings.EnableBotLootDrops) && (bot.Profile != null && bot.Profile.DropLoot);
@@ -932,31 +1040,48 @@ namespace VortixStudios.VortixBots.Services
 
         public void OnBotDied(BotAIController bot)
         {
-            if (bot == null || bot.Player == null) return;
-
-            var steamId = bot.Player.channel.owner.playerID.steamID.m_SteamID;
-            m_ActiveBots.Remove(steamId);
-            var trackedVehicle = bot.SpawnedVehicle;
-
-            if (BotLogger.ShouldLog)
-            {
-                var botName = bot.Player.channel?.owner?.playerID?.characterName ?? $"Bot_{steamId}";
-                BotLogger.LogDespawn(botName, steamId, "Killed in Combat");
-            }
+            if (bot == null) return;
 
             var plugin = VortixBotsPlugin.Instance;
-            m_PendingDismissIds.Add(steamId);
-            if (plugin != null)
+            if (bot.IsAnimalBot)
             {
-                plugin.StartCoroutine(DelayedDismissRoutine(bot.Player.channel.owner.playerID.steamID, 4.5f, trackedVehicle));
+                ulong animalBotId = bot.BotId;
+                if (animalBotId != 0UL) m_ActiveBots.Remove(animalBotId);
+                if (bot.Animal != null) m_AnimalBots.Remove(bot.Animal);
+
+                if (BotLogger.ShouldLog)
+                {
+                    BotLogger.LogDespawn(bot.DisplayName ?? $"Animal_{animalBotId}", animalBotId, "Killed in Combat");
+                }
             }
             else
             {
-                DismissBotSilentCore(bot.Player.channel.owner.playerID.steamID);
-                m_PendingDismissIds.Remove(steamId);
-                m_ManagedBotIds.Remove(steamId);
-                UpdateMaxPlayersCapacity();
-                CleanupTransientVehicleIfUnoccupied(trackedVehicle);
+                if (bot.Player == null) return;
+
+                var steamId = bot.Player.channel.owner.playerID.steamID.m_SteamID;
+                m_ActiveBots.Remove(steamId);
+                var trackedVehicle = bot.SpawnedVehicle;
+
+                if (BotLogger.ShouldLog)
+                {
+                    var botName = bot.Player.channel?.owner?.playerID?.characterName ?? $"Bot_{steamId}";
+                    BotLogger.LogDespawn(botName, steamId, "Killed in Combat");
+                }
+
+                m_PendingDismissIds.Add(steamId);
+                if (plugin != null)
+                {
+                    plugin.StartCoroutine(DelayedDismissRoutine(bot.Player.channel.owner.playerID.steamID, 4.5f, trackedVehicle));
+                }
+                else
+                {
+                    DismissBotSilentCore(bot.Player.channel.owner.playerID.steamID);
+                    m_PendingDismissIds.Remove(steamId);
+                    m_ManagedBotIds.Remove(steamId);
+                    BotLifecycleCoordinator.UnregisterBotSteamId(steamId);
+                    UpdateMaxPlayersCapacity();
+                    CleanupTransientVehicleIfUnoccupied(trackedVehicle);
+                }
             }
 
             // 1. Zone Respawn cooldown queue (strictly enforces zone.RespawnIntervalSeconds in ZoneMonitorRoutine)
@@ -996,6 +1121,7 @@ namespace VortixStudios.VortixBots.Services
             DismissBotSilentCore(steamId);
             m_PendingDismissIds.Remove(steamId.m_SteamID);
             m_ManagedBotIds.Remove(steamId.m_SteamID);
+            BotLifecycleCoordinator.UnregisterBotSteamId(steamId.m_SteamID);
             UpdateMaxPlayersCapacity();
             CleanupTransientVehicleIfUnoccupied(trackedVehicle);
         }
@@ -1033,7 +1159,7 @@ namespace VortixStudios.VortixBots.Services
 
             var profile = GetProfile(latestData.ProfileName) ?? new BotProfile { Name = latestData.ProfileName };
             Vector3 spawnPos = latestData.SpawnPosition != null ? latestData.SpawnPosition.ToVector3() : Vector3.zero;
-            SpawnBotInternal(profile, latestData.BotType, spawnPos, latestData.PatrolPathName, null, latestData, latestData.VehicleId);
+            SpawnBotInternal(profile, latestData.BotType, spawnPos, latestData.PatrolPathName, null, latestData, latestData.VehicleId, null, SquadRole.None, latestData.EntityType, latestData.AnimalId);
         }
 
         private IEnumerator InitializePersistentBotsRoutine()
@@ -1062,7 +1188,7 @@ namespace VortixStudios.VortixBots.Services
                 {
                     // Bot was alive before restart - respawn immediately
                     var profile = GetProfile(botData.ProfileName) ?? new BotProfile { Name = botData.ProfileName };
-                    SpawnBotInternal(profile, botData.BotType, spawnPos, botData.PatrolPathName, null, botData, botData.VehicleId);
+                    SpawnBotInternal(profile, botData.BotType, spawnPos, botData.PatrolPathName, null, botData, botData.VehicleId, null, SquadRole.None, botData.EntityType, botData.AnimalId);
                 }
                 else
                 {
@@ -1074,7 +1200,7 @@ namespace VortixStudios.VortixBots.Services
                     if (remaining <= 0f)
                     {
                         var profile = GetProfile(botData.ProfileName) ?? new BotProfile { Name = botData.ProfileName };
-                        SpawnBotInternal(profile, botData.BotType, spawnPos, botData.PatrolPathName, null, botData, botData.VehicleId);
+                        SpawnBotInternal(profile, botData.BotType, spawnPos, botData.PatrolPathName, null, botData, botData.VehicleId, null, SquadRole.None, botData.EntityType, botData.AnimalId);
                     }
                     else
                     {
@@ -1100,8 +1226,7 @@ namespace VortixStudios.VortixBots.Services
             {
                 if (bot != null && bot.Player != null && bot.Player.channel != null && bot.Player.channel.owner != null)
                 {
-                    bot.Player.channel.owner.timeLastPacketWasReceivedFromClient = realtimeNow;
-                    bot.Player.channel.owner.lastReceivedPingRequestRealtime = realtimeNow;
+                    BotLifecycleCoordinator.RefreshSingleBotKeepalive(bot.Player.channel.owner);
                 }
             }
 
@@ -1112,8 +1237,7 @@ namespace VortixStudios.VortixBots.Services
                     SteamPlayer sp = PlayerTool.getSteamPlayer(new CSteamID(sid));
                     if (sp != null)
                     {
-                        sp.timeLastPacketWasReceivedFromClient = realtimeNow;
-                        sp.lastReceivedPingRequestRealtime = realtimeNow;
+                        BotLifecycleCoordinator.RefreshSingleBotKeepalive(sp);
                     }
                 }
             }
@@ -1128,31 +1252,37 @@ namespace VortixStudios.VortixBots.Services
 
                 ConfigManager?.FlushPersistentBotsIfDirty(force: false);
 
-                float now = Time.time;
-                var zones = ConfigManager.SpawnZones;
-                for (int zi = 0; zi < zones.Count; zi++)
+                if (ConfigManager?.Settings?.EnableAutomaticZones ?? true)
                 {
-                    var zone = zones[zi];
-                    if (zone == null || zone.ZoneType != SpawnZoneType.Spawn || zone.MaxBots <= 0) continue;
-
-                    int pendingRespawns = 0;
-                    if (!string.IsNullOrEmpty(zone.Name) && m_ZoneRespawnQueue.TryGetValue(zone.Name, out var queue))
+                    float now = Time.time;
+                    var zones = ConfigManager.SpawnZones;
+                    for (int zi = 0; zi < zones.Count; zi++)
                     {
-                        for (int qi = queue.Count - 1; qi >= 0; qi--)
+                        var zone = zones[zi];
+                        if (zone == null || zone.ZoneType != SpawnZoneType.Spawn || zone.MaxBots <= 0) continue;
+
+                        int pendingRespawns = 0;
+                        if (!string.IsNullOrEmpty(zone.Name) && m_ZoneRespawnQueue.TryGetValue(zone.Name, out var queue))
                         {
-                            if (now >= queue[qi])
+                            for (int qi = queue.Count - 1; qi >= 0; qi--)
                             {
-                                queue.RemoveAt(qi);
+                                if (now >= queue[qi])
+                                {
+                                    queue.RemoveAt(qi);
+                                }
                             }
+                            pendingRespawns = queue.Count;
                         }
-                        pendingRespawns = queue.Count;
-                    }
 
-                    int activeCount = CountZoneBots(zone);
-                    while (activeCount + pendingRespawns < zone.MaxBots)
-                    {
-                        SpawnBot(zone.ProfileName, GetZoneSpawnPoint(zone), zone.BotType, zone.PatrolPathName, zone, false);
-                        activeCount++;
+                        int activeCount = CountZoneBots(zone);
+                        while (activeCount + pendingRespawns < zone.MaxBots)
+                        {
+                            if (SpawnBot(zone.ProfileName, GetZoneSpawnPoint(zone), zone.BotType, zone.PatrolPathName, zone, false) == null)
+                            {
+                                break;
+                            }
+                            activeCount++;
+                        }
                     }
                 }
 
@@ -1177,6 +1307,18 @@ namespace VortixStudios.VortixBots.Services
                 {
                     bot.ClearTargetIfPlayer(victimId);
                 }
+            }
+        }
+
+        private void OnEnterVehicleRequested(Player player, InteractableVehicle vehicle, ref bool shouldAllow)
+        {
+            if (!shouldAllow || player == null || vehicle == null) return;
+            if (!(ConfigManager?.Settings?.ProtectBotVehiclesFromHijack ?? false)) return;
+            if (IsBotPlayer(player)) return;
+
+            if (TransientVehicles != null && TransientVehicles.IsActiveTransient(vehicle.instanceID))
+            {
+                shouldAllow = false;
             }
         }
 
@@ -1226,10 +1368,10 @@ namespace VortixStudios.VortixBots.Services
             }
             try
             {
-                Provider.dismiss(steamId);
-            }
-            catch
-            {
+                BotLifecycleCoordinator.DismissSilent(
+                    steamId,
+                    suppress ? (System.Action)BotHarmonyPatches.BeginLogSuppress : null,
+                    suppress ? (System.Action)BotHarmonyPatches.EndLogSuppress : null);
             }
             finally
             {
@@ -1242,37 +1384,21 @@ namespace VortixStudios.VortixBots.Services
 
         private void EnsureMaxPlayersHeadroom()
         {
-            if (!m_HasCapturedBaseMaxPlayers)
-            {
-                m_BaseMaxPlayers = Provider.maxPlayers;
-                m_HasCapturedBaseMaxPlayers = true;
-            }
-
-            int trackedCount = m_ActiveBots.Count + m_ManagedBotIds.Count + m_PendingDismissIds.Count;
-            int desired = Math.Max(m_BaseMaxPlayers, m_BaseMaxPlayers + trackedCount + 1);
-            desired = Math.Max(desired, Provider.clients.Count + 1);
-            byte clamped = (byte)Mathf.Clamp(desired, 1, byte.MaxValue);
-            if (Provider.maxPlayers < clamped)
-            {
-                Provider.maxPlayers = clamped;
-            }
+            m_SlotHeadroom.EnsureCapturedBase();
+            int trackedCount = Math.Max(m_ManagedBotIds.Count, m_ActiveBots.Count);
+            m_SlotHeadroom.EnsureHeadroomForSpawn(Math.Max(1, trackedCount + 1));
         }
 
         private void UpdateMaxPlayersCapacity()
         {
-            if (!m_HasCapturedBaseMaxPlayers || !(ConfigManager?.Settings?.AutoExpandMaxPlayersForBots ?? true)) return;
-
-            int trackedCount = m_ActiveBots.Count + m_ManagedBotIds.Count + m_PendingDismissIds.Count;
-            int target = Math.Max(m_BaseMaxPlayers, m_BaseMaxPlayers + trackedCount);
-            target = Math.Max(target, Provider.clients.Count);
-            Provider.maxPlayers = (byte)Mathf.Clamp(target, 1, byte.MaxValue);
+            bool autoExpand = ConfigManager?.Settings?.AutoExpandMaxPlayersForBots ?? true;
+            int trackedCount = Math.Max(m_ManagedBotIds.Count, m_ActiveBots.Count);
+            m_SlotHeadroom.UpdateCapacity(trackedCount, autoExpand);
         }
 
         private void RestoreBaseMaxPlayers()
         {
-            if (!m_HasCapturedBaseMaxPlayers) return;
-            Provider.maxPlayers = (byte)Mathf.Clamp(Math.Max(m_BaseMaxPlayers, Provider.clients.Count), 1, byte.MaxValue);
-            m_HasCapturedBaseMaxPlayers = false;
+            m_SlotHeadroom.RestoreBase();
         }
 
         private void CleanupAbandonedTransientVehicles()
@@ -1306,12 +1432,7 @@ namespace VortixStudios.VortixBots.Services
         private bool IsSteamIdTaken(ulong id)
         {
             if (m_ActiveBots.ContainsKey(id) || m_ManagedBotIds.Contains(id)) return true;
-            for (int i = 0; i < Provider.clients.Count; i++)
-            {
-                var c = Provider.clients[i];
-                if (c != null && c.playerID.steamID.m_SteamID == id) return true;
-            }
-            return false;
+            return BotLifecycleCoordinator.IsSteamIdInUseGlobal(id);
         }
 
         private CSteamID GetNextAvailableSteamId()

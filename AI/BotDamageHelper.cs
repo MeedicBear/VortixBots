@@ -41,6 +41,32 @@ namespace VortixStudios.VortixBots.AI
             DamageTool.damagePlayer(parameters, out _);
         }
 
+        public static void DamageTargetFromAnimal(
+            Animal attacker,
+            Player victim,
+            float damage,
+            Vector3 direction,
+            float headshotChancePercent = 15f,
+            EDeathCause cause = EDeathCause.ANIMAL)
+        {
+            if (attacker == null || victim == null || victim.life == null || victim.life.isDead) return;
+
+            var parameters = new DamagePlayerParameters(victim)
+            {
+                damage = damage,
+                direction = direction,
+                killer = CSteamID.Nil,
+                cause = cause,
+                limb = RollLimb(headshotChancePercent),
+                times = 1f,
+                respectArmor = true,
+                applyGlobalArmorMultiplier = true,
+                trackKill = false
+            };
+
+            DamageTool.damagePlayer(parameters, out _);
+        }
+
         public static void DamageTargetWithVehicle(Player driver, Player victim, float damage, Vector3 direction)
         {
             if (victim == null || victim.life.isDead) return;

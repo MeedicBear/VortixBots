@@ -8,3 +8,4 @@ E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Release\netstandard2.1\Vort
 E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Release\netstandard2.1\VortixBots.OpenMod.csproj.CoreCompileInputs.cache
 E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Release\netstandard2.1\VortixBots.OpenMod.dll
 E:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Release\netstandard2.1\VortixBots.OpenMod.pdb
+e:\UnturnedPlugins\VortixBots\VortixBots.OpenMod\obj\Release\netstandard2.1\VortixBots.OpenMod.sourcelink.json

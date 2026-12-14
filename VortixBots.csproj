@@ -18,6 +18,10 @@
     <None Remove="VortixBots.OpenMod\**" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\VortixBotCore\**\*.cs" LinkBase="VortixBotCore" />
+  </ItemGroup>
+
   <Target Name="EmbedRuntimeDependencies" AfterTargets="ResolveAssemblyReferences">
     <ItemGroup>
       <_RuntimeDllsToEmbed Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll'" />

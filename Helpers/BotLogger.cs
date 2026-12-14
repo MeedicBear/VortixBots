@@ -4,6 +4,7 @@ using Logger = VortixStudios.VortixBots.Helpers.PluginLogger;
 using SDG.Unturned;
 using Steamworks;
 using UnityEngine;
+using VortixStudios.VortixBotCore;
 
 namespace VortixStudios.VortixBots.Helpers
 {
@@ -148,7 +149,7 @@ namespace VortixStudios.VortixBots.Helpers
                 for (int i = 0; i < Provider.clients.Count; i++)
                 {
                     var c = Provider.clients[i];
-                    if (c != null && c.player != null && c.player.channel != null && !(c.transportConnection is Network.BotTransportConnection))
+                    if (c != null && c.player != null && c.player.channel != null && !BotCoreReflection.IsAnyVortixBotConnection(c.transportConnection))
                     {
                         ChatHelper.SendToPlayer(c.player, chatMessage, Color.white);
                     }

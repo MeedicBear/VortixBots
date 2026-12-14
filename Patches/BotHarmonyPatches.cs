@@ -6,6 +6,7 @@ using HarmonyLib;
 using SDG.Unturned;
 using Steamworks;
 using UnityEngine;
+using VortixStudios.VortixBotCore;
 using VortixStudios.VortixBots.AI;
 using VortixStudios.VortixBots.Helpers;
 using VortixStudios.VortixBots.Services;
@@ -52,7 +53,27 @@ namespace VortixStudios.VortixBots.Patches
         [ThreadStatic]
         private static bool s_SuppressExplosionRecursion;
 
-        private static readonly List<BotAIController> s_ExplosionBotScratch = new List<BotAIController>(32);
+        [ThreadStatic]
+        private static int s_SuppressLogDepth;
+
+        private static readonly List<Player> s_ExplosionBotScratch = new List<Player>(32);
+
+        internal static void BeginLogSuppress() => s_SuppressLogDepth++;
+
+        internal static void EndLogSuppress()
+        {
+            if (s_SuppressLogDepth > 0) s_SuppressLogDepth--;
+        }
+
+        private static bool IsSuppressingLogs
+        {
+            get
+            {
+                if (s_SuppressLogDepth <= 0) return false;
+                var settings = Manager?.ConfigManager?.Settings;
+                return settings == null || settings.SuppressBotJoinMessages;
+            }
+        }
 
         private static BotManager Manager => VortixBotsPlugin.Instance?.BotManager;
 
@@ -104,6 +125,30 @@ namespace VortixStudios.VortixBots.Patches
             [HarmonyPrefix]
             [HarmonyPriority(Priority.First)]
             private static bool Prefix(SteamPlayer player) => !ShouldSuppressBotLifecycle(player);
+        }
+
+        [HarmonyPatch(typeof(CommandWindow), nameof(CommandWindow.Log), new[] { typeof(object) })]
+        private static class CommandWindowLogPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix() => !IsSuppressingLogs;
+        }
+
+        [HarmonyPatch(typeof(UnturnedLog), nameof(UnturnedLog.info), new[] { typeof(string) })]
+        private static class UnturnedLogInfoStringPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix() => !IsSuppressingLogs;
+        }
+
+        [HarmonyPatch(typeof(UnturnedLog), nameof(UnturnedLog.info), new[] { typeof(object) })]
+        private static class UnturnedLogInfoObjectPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix() => !IsSuppressingLogs;
         }
 
         [HarmonyPatch(typeof(Provider), "KickClientsWithBadConnection")]
@@ -168,70 +213,24 @@ namespace VortixStudios.VortixBots.Patches
                     return;
                 }
 
-                float radius = parameters.damageRadius;
-                if (radius <= 0.01f || mgr.ActiveBots.Count == 0) return;
+                if (parameters.damageRadius <= 0.01f || mgr.ActiveBots.Count == 0) return;
 
-                float radiusSqr = radius * radius;
                 bool respectSafezones = settings.RespectSafezones;
-                int obstructionMask = parameters.penetrateBuildables
-                    ? RayMasks.BLOCK_EXPLOSION_PENETRATE_BUILDABLES
-                    : RayMasks.BLOCK_EXPLOSION;
-
                 s_ExplosionBotScratch.Clear();
                 foreach (var b in mgr.ActiveBots)
                 {
-                    if (b != null) s_ExplosionBotScratch.Add(b);
+                    if (b != null && b.Player != null) s_ExplosionBotScratch.Add(b.Player);
                 }
 
                 s_SuppressExplosionRecursion = true;
                 try
                 {
-                    for (int i = 0; i < s_ExplosionBotScratch.Count; i++)
+                    BotVirtualHealth.ForwardPvEExplosion(parameters, s_ExplosionBotScratch, botPlayer =>
                     {
-                        var bot = s_ExplosionBotScratch[i];
-                        if (bot == null || bot.Player == null || bot.Player.life == null || bot.Player.life.isDead) continue;
-
-                        if (respectSafezones &&
-                            ((bot.Player.movement != null && bot.Player.movement.isSafe) ||
-                             BotManager.IsPositionInSafezone(bot.Player.transform.position)))
-                        {
-                            continue;
-                        }
-
-                        Vector3 targetPoint = bot.Player.transform.position + Vector3.up;
-                        Vector3 delta = targetPoint - parameters.point;
-                        float sqrDist = delta.sqrMagnitude;
-                        if (sqrDist > radiusSqr) continue;
-
-                        float dist = Mathf.Sqrt(sqrDist);
-                        Vector3 dir = dist > 0.001f ? delta / dist : Vector3.up;
-                        if (dist > 0.1f && Physics.Raycast(parameters.point, dir, out RaycastHit hit, dist * 0.95f, obstructionMask))
-                        {
-                            if (hit.transform != null && !hit.transform.IsChildOf(bot.Player.transform))
-                            {
-                                continue;
-                            }
-                        }
-
-                        float falloff = 1f - (dist / radius);
-                        if (falloff <= 0f) continue;
-
-                        float explosionArmor = DamageTool.getPlayerExplosionArmor(bot.Player);
-                        var dmgParams = new DamagePlayerParameters(bot.Player)
-                        {
-                            cause = parameters.cause,
-                            limb = ELimb.SPINE,
-                            killer = parameters.killer,
-                            direction = dir,
-                            damage = parameters.playerDamage,
-                            times = falloff * explosionArmor,
-                            respectArmor = true,
-                            applyGlobalArmorMultiplier = true,
-                            trackKill = false,
-                            ragdollEffect = parameters.ragdollEffect
-                        };
-                        DamageTool.damagePlayer(dmgParams, out _);
-                    }
+                        if (!respectSafezones) return true;
+                        return (botPlayer.movement == null || !botPlayer.movement.isSafe) &&
+                               !BotManager.IsPositionInSafezone(botPlayer.transform.position);
+                    });
                 }
                 finally
                 {
@@ -239,6 +238,78 @@ namespace VortixStudios.VortixBots.Patches
                     s_SuppressExplosionRecursion = false;
                 }
             }
+        }
+
+        [HarmonyPatch(typeof(Animal), nameof(Animal.tick))]
+        private static class AnimalTickPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(Animal), "Update")]
+        private static class AnimalUpdatePatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(Animal), nameof(Animal.alertPlayer), new[] { typeof(Player), typeof(bool) })]
+        private static class AnimalAlertPlayerPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(Animal), nameof(Animal.alertDamagedFromPoint), new[] { typeof(Vector3) })]
+        private static class AnimalAlertDamagedFromPointPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(Animal), nameof(Animal.alertRunAwayFromPoint), new[] { typeof(Vector3), typeof(bool) })]
+        private static class AnimalAlertRunAwayFromPointPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(Animal), nameof(Animal.alertPoint), new[] { typeof(Vector3), typeof(bool) })]
+        private static class AnimalAlertPointPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(Animal), nameof(Animal.alertDirection), new[] { typeof(Vector3), typeof(bool) })]
+        private static class AnimalAlertDirectionPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(Animal), nameof(Animal.alertGoToPoint), new[] { typeof(Vector3), typeof(bool) })]
+        private static class AnimalAlertGoToPointPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal __instance) => !BotAnimalEngine.IsManagedAnimal(__instance);
+        }
+
+        [HarmonyPatch(typeof(AnimalManager), nameof(AnimalManager.dropLoot), new[] { typeof(Animal) })]
+        private static class AnimalManagerDropLootPatch
+        {
+            [HarmonyPrefix]
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix(Animal animal) => !BotAnimalEngine.IsManagedAnimal(animal);
         }
 
 #if !OPENMOD

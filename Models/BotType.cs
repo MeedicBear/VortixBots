@@ -7,4 +7,10 @@ namespace VortixStudios.VortixBots.Models
         Passive,
         Dummy
     }
+
+    public enum BotEntityType
+    {
+        Player,
+        Animal
+    }
 }

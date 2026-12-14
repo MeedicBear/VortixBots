@@ -9,3 +9,4 @@ E:\UnturnedPlugins\VortixBots\obj\Release\net48\VortixBots.dll
 E:\UnturnedPlugins\VortixBots\obj\Release\net48\VortixBots.pdb
 e:\UnturnedPlugins\VortixBots\bin\Release\net48\0Harmony.dll
 e:\UnturnedPlugins\VortixBots\obj\Release\net48\VortixBots.csproj.Up2Date
+e:\UnturnedPlugins\VortixBots\obj\Release\net48\VortixBots.sourcelink.json

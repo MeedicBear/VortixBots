@@ -80,6 +80,22 @@ namespace VortixStudios.VortixBots.API
             return player.GetComponent<BotAIController>();
         }
 
+        public static bool IsBot(Animal animal)
+        {
+            if (animal == null) return false;
+            var manager = VortixBotsPlugin.Instance?.BotManager;
+            if (manager != null) return manager.TryGetBot(animal, out _);
+            return animal.GetComponent<BotAIController>() != null;
+        }
+
+        public static BotAIController GetBot(Animal animal)
+        {
+            if (animal == null) return null;
+            var manager = VortixBotsPlugin.Instance?.BotManager;
+            if (manager != null && manager.TryGetBot(animal, out var bot)) return bot;
+            return animal.GetComponent<BotAIController>();
+        }
+
         public static BotAIController GetBot(ulong steamId)
         {
             var manager = VortixBotsPlugin.Instance?.BotManager;

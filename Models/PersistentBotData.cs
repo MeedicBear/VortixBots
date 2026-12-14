@@ -9,6 +9,8 @@ namespace VortixStudios.VortixBots.Models
         public string Id { get; set; }
         public string ProfileName { get; set; }
         public BotType BotType { get; set; }
+        public BotEntityType EntityType { get; set; } = BotEntityType.Player;
+        public ushort AnimalId { get; set; } = 0;
         public SerializableVector3 SpawnPosition { get; set; }
         public string PatrolPathName { get; set; }
         public ushort VehicleId { get; set; }
@@ -31,11 +33,13 @@ namespace VortixStudios.VortixBots.Models
             DeathTimeUtc = null;
         }
 
-        public PersistentBotData(string profileName, BotType botType, SerializableVector3 position, string patrolPathName = null, float respawnSeconds = 60f, bool oneLife = false, ushort vehicleId = 0)
+        public PersistentBotData(string profileName, BotType botType, SerializableVector3 position, string patrolPathName = null, float respawnSeconds = 60f, bool oneLife = false, ushort vehicleId = 0, BotEntityType entityType = BotEntityType.Player, ushort animalId = 0)
         {
             Id = Guid.NewGuid().ToString("N").Substring(0, 8);
             ProfileName = profileName;
             BotType = botType;
+            EntityType = entityType;
+            AnimalId = animalId;
             SpawnPosition = position;
             PatrolPathName = patrolPathName;
             VehicleId = vehicleId;

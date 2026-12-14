@@ -1,6 +1,7 @@
 using System;
 using Logger = VortixStudios.VortixBots.Helpers.PluginLogger;
 using SDG.Unturned;
+using VortixStudios.VortixBotCore;
 using VortixStudios.VortixBots.Helpers;
 
 namespace VortixStudios.VortixBots.AI
@@ -91,34 +92,16 @@ namespace VortixStudios.VortixBots.AI
             ushort maskId,
             ushort glassesId)
         {
-            if (player == null || player.clothing == null) return;
-
-            PlayerClothing c = player.clothing;
-            TryWearClothingSlot<ItemShirtAsset>(shirtId, c.askWearShirt, "Shirt");
-            TryWearClothingSlot<ItemPantsAsset>(pantsId, c.askWearPants, "Pants");
-            TryWearClothingSlot<ItemHatAsset>(hatId, c.askWearHat, "Hat");
-            TryWearClothingSlot<ItemVestAsset>(vestId, c.askWearVest, "Vest");
-            TryWearClothingSlot<ItemBackpackAsset>(backpackId, c.askWearBackpack, "Backpack");
-            TryWearClothingSlot<ItemMaskAsset>(maskId, c.askWearMask, "Mask");
-            TryWearClothingSlot<ItemGlassesAsset>(glassesId, c.askWearGlasses, "Glasses");
-        }
-
-        private static void TryWearClothingSlot<TAsset>(
-            ushort itemId,
-            Action<TAsset, byte, byte[], bool> wearAction,
-            string slotName) where TAsset : ItemAsset
-        {
-            if (itemId == 0) return;
-
-            if (Assets.find(EAssetType.ITEM, itemId) is TAsset asset)
+            BotCoreReflection.ApplyClothingLoadout(player, new BotClothingSpec
             {
-                byte[] state = asset.getState(true) ?? Array.Empty<byte>();
-                wearAction(asset, 100, state, false);
-            }
-            else
-            {
-                Logger.LogWarning($"[VortixBots] Clothing item ID {itemId} for slot '{slotName}' was not found or is not a valid {typeof(TAsset).Name}.");
-            }
+                Hat = hatId,
+                Shirt = shirtId,
+                Pants = pantsId,
+                Vest = vestId,
+                Backpack = backpackId,
+                Mask = maskId,
+                Glasses = glassesId
+            });
         }
 
         public static bool TrySafeBoardVehicle(Player player, InteractableVehicle vehicle)
@@ -150,54 +133,7 @@ namespace VortixStudios.VortixBots.AI
 
         public static void PrepareCleanDeathCleanup(Player player, bool clearClothing)
         {
-            if (player == null) return;
-
-            try
-            {
-                player.equipment?.dequip();
-            }
-            catch
-            {
-            }
-
-            if (player.inventory != null)
-            {
-                try
-                {
-                    for (byte page = 0; page < PlayerInventory.PAGES - 2; page++)
-                    {
-                        byte count = player.inventory.getItemCount(page);
-                        for (int i = count - 1; i >= 0; i--)
-                        {
-                            player.inventory.removeItem(page, (byte)i);
-                        }
-                    }
-                }
-                catch
-                {
-                }
-            }
-
-            if (clearClothing)
-            {
-                HumanClothes third = player.clothing?.thirdClothes;
-                if (third != null)
-                {
-                    try
-                    {
-                        third.shirtGuid = Guid.Empty;
-                        third.pantsGuid = Guid.Empty;
-                        third.hatGuid = Guid.Empty;
-                        third.backpackGuid = Guid.Empty;
-                        third.vestGuid = Guid.Empty;
-                        third.maskGuid = Guid.Empty;
-                        third.glassesGuid = Guid.Empty;
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
+            BotCoreReflection.PrepareCleanDeathCleanup(player, clearClothing);
         }
     }
 }

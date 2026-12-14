@@ -16,6 +16,8 @@
 - **Global Speed Regulation**: Establish central speed zones with customizable foot and vehicle speed limits.
 - **Multi-Stage Scripted Missions**: Program complex missions that chain walking, vehicle mounting, highway driving, dismounting, and tactical perimeter holds.
 - **Restart & Crash Persistence**: Keep bots, positions, vehicle assignments, and custom respawn timers alive across server restarts with OneLife or auto-respawning modes.
+- **Shared `VortixBotCore` AI Architecture**: Shares road-graph pathfinding, foot locomotion, vehicle kinematics, virtual HP, combat LOS/accuracy, and lifecycle coordination with the **Convoys+** plugin suite.
+- **Optional Animal-Backed Bots (`BotEntityType.Animal`)**: Zero player-slot footprint (`Provider.clients` untouched, pooled via Unturned's `AnimalManager`), supporting smart hybrid combat (melee lunge when `AttackRange <= 4.5m`, ranged hitscan + optional `AnimalAttackEffectId` when `AttackRange > 4.5m`), patrol paths, leashing, faction warfare, zombie aggro, and automatic fallback to `Player` bots whenever vehicles are used.
 - **Modular JSON Configuration**: Live hot-reloading with `/bot reload`—zero server restarts required.
 
 ---
@@ -31,7 +33,7 @@ All commands use the base command `/bot` (aliases: `/bots`, `/vbot`) and require
 
 | Command | Syntax / Usage | Description |
 |---|---|---|
-| `/bot spawn` | `/bot spawn <profile> [type] [path] [veh:<id>] [onelife\|respawn] [45s\|respawn:45] [role:<role>] [temp\|persist]` | Spawns a bot with archetype, patrol path, vehicle ID, respawn timer, role, and persistence options. |
+| `/bot spawn` | `/bot spawn <profile> [type] [player\|animal\|animal:<id>] [path] [veh:<id>] [onelife\|respawn] [45s\|respawn:45] [role:<role>] [temp\|persist]` | Spawns a `Player` or zero-slot `Animal` bot with archetype, patrol path, vehicle ID, respawn timer, role, and persistence options. |
 | `/bot fireteam` | `/bot fireteam <profile> [formation] [path] [temp\|persist] [spacing:<meters>]` | Spawns a coordinated 5-bot fire team (Leader, Rifleman, Support, Marksman, Medic) in formation. |
 | `/bot formation` | `/bot formation <leaderBotId> <wedge\|line\|column\|diamond\|echelonleft\|echelonright> [spacing]` | Adjusts the active tactical formation and spacing of an existing squad in real time. |
 | `/bot squad` | `/bot squad <link\|disband\|status\|roles\|mount> [parameters]` | Links bots into squads, disbands units, inspects roster telemetry, or spawns APC troop dropships. |
@@ -80,10 +82,25 @@ Controls plugin-wide behaviors, persistence defaults, loot rules, and the Global
   "NightPerceptionMultiplier": 0.5,
   "KeepaliveIntervalSeconds": 10.0,
   "BotSteamIdStart": 76561199000000000,
+  "DefaultEntityType": "Player",
+  "DefaultAnimalId": 3,
   "DefaultBotsPersistent": true,
   "DefaultBotsOneLife": false,
   "DefaultBotRespawnSeconds": 60.0,
   "EnableBotLootDrops": true,
+  "DropEquippedGearOnDeath": false,
+  "AllowBotCombatInPvE": true,
+  "RespectSafezones": true,
+  "MaintainBotVitals": true,
+  "SuppressBotJoinMessages": true,
+  "AutoCleanupBotVehicles": true,
+  "AutoExpandMaxPlayersForBots": true,
+  "EnablePvEExplosiveDamage": true,
+  "NeutralAggroDurationSeconds": 90.0,
+  "ProtectBotVehiclesFromHijack": false,
+  "EnableHarmonyIsolation": true,
+  "RoadSampleStepMeters": 22.0,
+  "InterRoadSnapMeters": 28.0,
   "EnableGlobalSpeedZone": false,
   "GlobalSpeedZoneCenter": {
     "X": 0.0,
@@ -105,10 +122,25 @@ Controls plugin-wide behaviors, persistence defaults, loot rules, and the Global
 - `EnableProximityCallouts`: Toggles contextual chat callouts (spotting enemies, taking damage, kills).
 - `CalloutDistance`: Maximum distance (in meters) for players to hear bot proximity callouts.
 - `NightPerceptionMultiplier`: Multiplier for bot detection range during in-game night (e.g., `0.5` reduces sight by 50% unless wearing night vision).
+- `DefaultEntityType`: Global default backing entity (`"Player"` or `"Animal"`, default `"Player"`). Can be overridden per profile or with `player` / `animal[:<id>]` in `/bot spawn`.
+- `DefaultAnimalId`: Default Unturned Animal asset ID when spawning `Animal` bots without an override (default `3` = Wolf).
 - `DefaultBotsPersistent`: When `true`, bots spawned via `/bot spawn` survive server restarts.
 - `DefaultBotsOneLife`: When `true`, persistent bots are permanently deleted once eliminated.
 - `DefaultBotRespawnSeconds`: Cooldown time before dead persistent bots respawn.
 - `EnableBotLootDrops`: If `false`, clears bot inventories on death to prevent item and clothing drops.
+- `DropEquippedGearOnDeath`: When `false` (default), strips equipped clothing/weapons on death to prevent gear farming even when loot drops are enabled.
+- `AllowBotCombatInPvE`: Allows bots to deal damage and take retaliation on PvE servers when `true`.
+- `RespectSafezones`: Prevents bots from attacking players or taking hostile aggro inside safezones when `true`.
+- `MaintainBotVitals`: Continuously restores `Player` bot food, water, stamina, and oxygen so bots never starve or suffocate.
+- `SuppressBotJoinMessages`: Suppresses connect/disconnect and join log noise for managed bots.
+- `AutoCleanupBotVehicles`: Automatically cleans up vehicles spawned for bots when the bot is despawned or killed.
+- `AutoExpandMaxPlayersForBots`: Dynamically expands slot headroom when spawning `Player` bots near `maxPlayers`.
+- `EnablePvEExplosiveDamage`: Enables bot/player explosive damage parity on PvE servers.
+- `NeutralAggroDurationSeconds`: Duration in seconds that `Neutral` bots stay hostile toward an attacker (default `90.0`).
+- `ProtectBotVehiclesFromHijack`: Prevents players from stealing seats or entering bot-owned vehicles when `true`.
+- `EnableHarmonyIsolation`: Applies Harmony isolation patches so bots don't pollute external player lists, chat join logs, or economy hooks.
+- `RoadSampleStepMeters`: Waypoint spacing in meters along A* road-graph routes (default `22.0`).
+- `InterRoadSnapMeters`: Maximum snap distance in meters between disconnected road segments (default `28.0`).
 - `EnableGlobalSpeedZone`: Enables a speed enforcement perimeter around `GlobalSpeedZoneCenter`.
 - `GlobalSpeedZoneVehicleSpeed`: Maximum vehicle driving speed within the speed zone.
 - `GlobalSpeedZoneFootSpeed`: Maximum infantry walking/sprinting speed within the speed zone.
@@ -127,6 +159,9 @@ Defines bot archetypes (e.g., Bandit, Guard, Civilian, Dummy), weapon options, c
   {
     "Name": "Guard",
     "DefaultType": "Neutral",
+    "EntityType": null,
+    "AnimalId": 0,
+    "AnimalAttackEffectId": 0,
     "MaxHealth": 150.0,
     "WalkSpeed": 3.5,
     "RunSpeed": 6.5,
@@ -137,6 +172,7 @@ Defines bot archetypes (e.g., Bandit, Guard, Civilian, Dummy), weapon options, c
     "AimAccuracyPercent": 85.0,
     "MissChancePercent": 15.0,
     "MissSpreadDegrees": 3.5,
+    "HeadshotChancePercent": 15.0,
     "LeashDistance": 60.0,
     "OneLife": false,
     "RespawnIntervalSeconds": 90.0,
@@ -145,6 +181,7 @@ Defines bot archetypes (e.g., Bandit, Guard, Civilian, Dummy), weapon options, c
     "VehicleSpeed": 14.0,
     "VehicleBehavior": "DismountAndEngage",
     "CanUseVehicleTurret": true,
+    "CanShootFromVehicle": true,
     "VehicleBailHealthPercentage": 0.25,
     "VehicleRamDamage": 60.0,
     "VehicleArrivalDistance": 7.0,
@@ -267,15 +304,23 @@ Defines bot archetypes (e.g., Bandit, Guard, Civilian, Dummy), weapon options, c
 
 #### Profile Field Explanations:
 - `DefaultType`: Behavior type (`Hostile`, `Neutral`, `Passive`, `Dummy`).
+- `EntityType`: Optional per-profile backing entity (`null` inherits `Settings.json`'s `DefaultEntityType`, or set `"Player"` / `"Animal"`).
+- `AnimalId`: Unturned Animal asset ID used when `EntityType` resolves to `"Animal"` (`0` inherits `DefaultAnimalId`).
+- `AnimalAttackEffectId`: Optional Unturned Effect asset ID triggered when an `Animal` bot fires a ranged attack (`0` = no extra effect).
 - `AimAccuracyPercent`: Base percentage chance (0.0% to 100.0%) for gunshots and attacks to hit the target.
 - `MissChancePercent`: Convenience inverse property (`100 - AimAccuracyPercent`). Setting either property automatically adjusts the other.
 - `MissSpreadDegrees`: Cone of angular deviation in degrees applied when a shot misses (default: `5.0` degrees). Missed shots physically deviate away from the target, making bullets visibly and audibly fly past players.
+- `HeadshotChancePercent`: Percentage chance (`0.0%`–`100.0%`, default `15.0`) for an accurate hit to strike `ELimb.SKULL`.
 - `VehicleBehavior`: How bots respond to combat when driving:
   - `DismountAndEngage`: Closes to combat range, halts the car, and the squad dismounts to engage on foot.
   - `DriveAway`: Accelerates along patrol routes to escape when attacked.
-  - `StayAndTurret`: Maintains mobility while turret gunners return fire.
+  - `StayAndTurret`: Maintains mobility while turret gunners return fire (`CanShootFromVehicle: true` enables passenger/turret firing from seats).
   - `Ram`: Steers directly into targets at full throttle, dealing roadkill damage.
   - `DismountWhenDamaged`: Fights from the vehicle until HP falls below `VehicleBailHealthPercentage` (default 25%), then crew bails out.
+
+#### Entity Mode (`Player` vs `Animal`):
+- **`Animal` mode (`BotEntityType.Animal`)**: Uses Unturned's `AnimalManager` pool with **zero `Provider.clients` player slots** and supports patrol paths, leashing, factions, zombie aggro, target dummies, and **smart hybrid combat** (melee lunge/bite when `AttackRange <= 4.5m`, ranged hitscan + optional `AnimalAttackEffectId` when `AttackRange > 4.5m`).
+- **Engine Boundaries**: Unturned only allows `Player` entities to enter vehicle seats, wear visible clothing items, or hold item/weapon models. Any bot spawned into a vehicle (`veh:<id>`, `VehicleId > 0`, `/bot drive`, or dropship) automatically uses `Player` mode regardless of `DefaultEntityType`.
 - `SquadRoles`: Defines specialized role loadouts (`Leader`, `Rifleman`, `Support`, `Marksman`, `Medic`, `Breacher`).
   - `CanHealSquadMembers`: When `true`, the bot scans for injured squadmates ($<80$ HP) within 12m and administers field dressings.
   - `RangeMultiplier`: Multiplies perception and weapon engagement range (ideal for Snipers).

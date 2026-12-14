@@ -9,6 +9,7 @@ using Newtonsoft.Json;
 using SDG.Framework.Water;
 using SDG.Unturned;
 using UnityEngine;
+using VortixStudios.VortixBotCore;
 using VortixStudios.VortixBots.Models;
 using Logger = VortixStudios.VortixBots.Helpers.PluginLogger;
 
@@ -69,59 +70,6 @@ namespace VortixStudios.VortixBots.Services
             public int NearestRoadNodeIndex { get; set; }
         }
 
-        private struct HeapEntry
-        {
-            public int Node;
-            public float F;
-        }
-
-        private sealed class MinHeap
-        {
-            private readonly List<HeapEntry> m_Items = new List<HeapEntry>(128);
-
-            public int Count => m_Items.Count;
-
-            public void Push(int node, float fScore)
-            {
-                m_Items.Add(new HeapEntry { Node = node, F = fScore });
-                int idx = m_Items.Count - 1;
-                while (idx > 0)
-                {
-                    int parent = (idx - 1) >> 1;
-                    if (m_Items[idx].F >= m_Items[parent].F) break;
-                    HeapEntry tmp = m_Items[idx];
-                    m_Items[idx] = m_Items[parent];
-                    m_Items[parent] = tmp;
-                    idx = parent;
-                }
-            }
-
-            public int Pop()
-            {
-                int top = m_Items[0].Node;
-                int lastIdx = m_Items.Count - 1;
-                m_Items[0] = m_Items[lastIdx];
-                m_Items.RemoveAt(lastIdx);
-
-                int idx = 0;
-                int count = m_Items.Count;
-                while (true)
-                {
-                    int left = (idx << 1) + 1;
-                    if (left >= count) break;
-                    int right = left + 1;
-                    int smallest = (right < count && m_Items[right].F < m_Items[left].F) ? right : left;
-                    if (m_Items[idx].F <= m_Items[smallest].F) break;
-                    HeapEntry tmp = m_Items[idx];
-                    m_Items[idx] = m_Items[smallest];
-                    m_Items[smallest] = tmp;
-                    idx = smallest;
-                }
-                return top;
-            }
-        }
-
-        private static readonly RaycastHit[] s_GroundHitBuffer = new RaycastHit[32];
         private static readonly float[] s_DryOffsets = { 35f, -35f, 75f, -75f, 125f, -125f, 190f, -190f };
         private readonly string m_CacheDirectory;
         private readonly SemaphoreSlim m_IoGate = new SemaphoreSlim(1, 1);
@@ -284,61 +232,17 @@ namespace VortixStudios.VortixBots.Services
 
         public static float SampleGroundY(Vector3 pos, Transform ignoreRoot = null)
         {
-            return SampleRoadGroundY(pos, null, 240f, ignoreRoot);
+            return BotCoreReflection.SampleRoadGroundY(pos, null, 240f, ignoreRoot);
         }
 
         public static float SampleRoadGroundY(Vector3 pos, float? castTopY = null, float maxDistance = 240f, Transform ignoreRoot = null)
         {
-            float terrainY = LevelGround.getHeight(pos);
-            float baseRefY = terrainY > -500f ? Mathf.Max(pos.y, terrainY) : pos.y;
-            float topY = castTopY ?? (baseRefY + 40f);
-            float dist = Mathf.Max(18f, maxDistance);
-
-            int hits = Physics.RaycastNonAlloc(
-                new Vector3(pos.x, topY, pos.z),
-                Vector3.down,
-                s_GroundHitBuffer,
-                dist,
-                RayMasks.BLOCK_VEHICLE,
-                QueryTriggerInteraction.Ignore);
-
-            float bestY = float.MinValue;
-            for (int i = 0; i < hits; i++)
-            {
-                RaycastHit h = s_GroundHitBuffer[i];
-                if (h.collider == null) continue;
-                if (ignoreRoot != null && h.transform != null && h.transform.IsChildOf(ignoreRoot)) continue;
-                if (h.normal.y >= 0.35f && h.point.y > bestY)
-                {
-                    bestY = h.point.y;
-                }
-            }
-
-            if (bestY > float.MinValue)
-            {
-                return bestY;
-            }
-
-            return terrainY > -500f ? terrainY : pos.y;
+            return BotCoreReflection.SampleRoadGroundY(pos, castTopY, maxDistance, ignoreRoot);
         }
 
         public static bool IsPointSubmerged(Vector3 point)
         {
-            try
-            {
-                Vector3 probe = point + Vector3.up * 0.45f;
-                if (WaterUtility.isPointUnderwater(probe))
-                {
-                    return true;
-                }
-
-                float surfaceY = WaterUtility.getWaterSurfaceElevation(probe);
-                return surfaceY > -900f && probe.y < surfaceY;
-            }
-            catch
-            {
-                return false;
-            }
+            return BotCoreReflection.IsPointSubmerged(point);
         }
 
         private static bool TryFindDryOverlandPoint(Vector3 basePt, Vector3 right, out Vector3 resolved)
@@ -589,7 +493,7 @@ namespace VortixStudios.VortixBots.Services
             gScore[startIdx] = 0f;
             float startF = Vector3.Distance(m_Nodes[startIdx].Position, goalPos);
 
-            var open = new MinHeap();
+            var open = new BotRoadMinHeap();
             open.Push(startIdx, startF);
 
             while (open.Count > 0)

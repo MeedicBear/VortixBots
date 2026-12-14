@@ -9,6 +9,9 @@ namespace VortixStudios.VortixBots.Models
     {
         public string Name { get; set; } = "Default";
         public BotType DefaultType { get; set; } = BotType.Hostile;
+        public BotEntityType? EntityType { get; set; } = null;
+        public ushort AnimalId { get; set; } = 0;
+        public ushort AnimalAttackEffectId { get; set; } = 0;
         public float MaxHealth { get; set; } = 100f;
         public float WalkSpeed { get; set; } = 3.8f;
         public float RunSpeed { get; set; } = 6.2f;

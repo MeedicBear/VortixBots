@@ -17,6 +17,8 @@ namespace VortixStudios.VortixBots.Models
         public float NightPerceptionMultiplier { get; set; } = 0.5f;
         public float KeepaliveIntervalSeconds { get; set; } = 10f;
         public ulong BotSteamIdStart { get; set; } = 76561199000000000UL;
+        public BotEntityType DefaultEntityType { get; set; } = BotEntityType.Player;
+        public ushort DefaultAnimalId { get; set; } = 3;
 
         // Persistence settings
         public bool DefaultBotsPersistent { get; set; } = true;
@@ -36,6 +38,7 @@ namespace VortixStudios.VortixBots.Models
         public bool AutoExpandMaxPlayersForBots { get; set; } = true;
         public bool EnablePvEExplosiveDamage { get; set; } = true;
         public float NeutralAggroDurationSeconds { get; set; } = 90f;
+        public bool ProtectBotVehiclesFromHijack { get; set; } = false;
         public bool EnableHarmonyIsolation { get; set; } = true;
 
         // Road Graph Navigation Settings
